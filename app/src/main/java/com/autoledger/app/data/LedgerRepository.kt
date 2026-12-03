@@ -399,7 +399,7 @@ class LedgerRepository(
     private fun decorateTransactions(
         source: Flow<List<TransactionEntity>>
     ): Flow<List<Transaction>> = combine(source, categoryDao.observeAll()) { rows, categories ->
-        val index = categories.associateBy { it.id }
+        val index = categories.associate { it.id to it.toDomain() }
         rows.map { entity -> entity.toDomain(resolveCategory(entity.categoryId, index)) }
     }
 

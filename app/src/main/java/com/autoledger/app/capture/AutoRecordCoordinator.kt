@@ -228,6 +228,10 @@ class AutoRecordCoordinator(
             CaptureSource.MANUAL -> true
             CaptureSource.SMS -> settings.listenBankSms
             CaptureSource.ACCESSIBILITY -> settings.accessibilityFallbackEnabled
+            // 账单导入与周期记账分别由 BillCsvImporter / RecurringBillScheduler 直接写入，
+            // 不经过本协调器的自动捕获判定；返回 true 只为保持 when 穷尽，语义等同 MANUAL。
+            CaptureSource.CSV_IMPORT -> true
+            CaptureSource.RECURRING -> true
             CaptureSource.NOTIFICATION -> {
                 val pkg = event.packageName
                 when {

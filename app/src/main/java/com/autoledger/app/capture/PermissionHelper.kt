@@ -41,7 +41,8 @@ object PermissionHelper {
 
         val flat = Settings.Secure.getString(
             appContext.contentResolver,
-            Settings.Secure.ENABLED_NOTIFICATION_LISTENERS
+            // 该键在公开 SDK 中是 @hide，Settings.Secure 上无对应常量，只能按字面量读取。
+            "enabled_notification_listeners"
         ).orEmpty()
         if (flat.isEmpty()) return false
 
