@@ -154,7 +154,7 @@ class BillCsvImporter(
         format: BillFormat
     ): CsvRow? {
         val timestamp = parseTimestamp(cell(cells, layout.tradeTime)) ?: return null
-        val type = parseDirection(cell(cells, layout.direction))
+        val type = resolveType(cell(cells, layout.direction), cell(cells, layout.tradeType))
         val status = cell(cells, layout.status)
         // 退回 / 关闭 / 失败 的支出行不产生真实开销；收入侧的「退款成功」要留下
         if (type != TransactionType.INCOME && isFailedStatus(status)) return null
@@ -341,6 +341,24 @@ class BillCsvImporter(
         }
     }
 
+    /**
+     * 「收/支」给方向，微信的 `交易类型` 只在它是内部资金搬运时才覆盖成转账。
+     *
+     * 「转账」「提现」「充值」「还款」这些行的「收/支」列同样写「支出」，但钱并没有真的花掉，
+     * 记成支出会把统计口径顶高，所以单独认出来。
+     */
+    private fun resolveType(direction: String, tradeType: String): TransactionType {
+        val base = parseDirection(direction)
+        if (base != TransactionType.EXPENSE) return base
+        val label = tradeType.trim()
+        if (label.isEmpty()) return base
+        return if (TRANSFER_TRADE_TYPES.any { label.contains(it) }) {
+            TransactionType.TRANSFER
+        } else {
+            base
+        }
+    }
+
     /** YiBi 导出的「类型」列：`支出` / `收入` / `转账`，也接受枚举名。 */
     private fun parseTypeLabel(raw: String): TransactionType {
         val text = raw.trim()
@@ -485,6 +503,9 @@ class BillCsvImporter(
         val counterparty = lookup(columns, "交易对方", "商户/对方", "商户", "对方")
         val product = lookup(columns, "商品", "商品说明", "商品名称")
         val direction = lookup(columns, "收/支")
+
+        /** 微信 `交易类型` / 支付宝 `交易分类`：把「转账」这类行从支出里摘出来。 */
+        val tradeType = lookup(columns, "交易类型", "交易分类")
         val amount = lookup(columns, "金额(元)", "金额（元）", "金额")
         val payMethod = lookup(columns, "支付方式", "收/付款方式", "付款方式")
         val status = lookup(columns, "当前状态", "交易状态", "状态")
@@ -531,6 +552,16 @@ class BillCsvImporter(
         private const val EPOCH_SECONDS_THRESHOLD = 100_000_000_000L
 
         private val CARD_LAST4_PATTERN = Regex("(\\d{4})\\)?\\s*$")
+
+        /** 微信 `交易类型` 里表示「钱只是换了个口袋」的取值。 */
+        private val TRANSFER_TRADE_TYPES = listOf(
+            "转账",
+            "提现",
+            "充值",
+            "还款",
+            "零钱通",
+            "资金划转"
+        )
 
         /** 这些状态说明「钱没真的出去」，对应的支出行跳过。 */
         private val FAILED_STATUS_TOKENS = listOf(

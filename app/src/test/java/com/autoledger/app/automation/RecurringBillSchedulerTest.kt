@@ -217,7 +217,7 @@ class RecurringBillSchedulerTest {
         assertTrue(transactionId > 0L)
         assertEquals(1, repository.insertedTransactions.size)
         assertEquals(CaptureSource.RECURRING, repository.insertedTransactions.single().source)
-        assertEquals(today.toEpochDay(), epochDayOf(repository.insertedTransactions.single().timestamp))
+        assertEquals(today, epochDayOf(repository.insertedTransactions.single().timestamp))
 
         assertEquals(
             today.plusMonths(1).toEpochDay(),
