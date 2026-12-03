@@ -1,0 +1,962 @@
+package com.autoledger.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.autoledger.app.model.Account
+import com.autoledger.app.model.AccountType
+import com.autoledger.app.model.Transaction
+import com.autoledger.app.ui.MainUiState
+import com.autoledger.app.ui.components.EmptyState
+import com.autoledger.app.ui.components.SectionCard
+import com.autoledger.app.ui.components.colorFromHex
+import com.autoledger.app.ui.components.formatCents
+import com.autoledger.app.ui.components.formatCentsGrouped
+import com.autoledger.app.ui.components.formatShortDate
+import com.autoledger.app.ui.theme.EmeraldDark
+import com.autoledger.app.ui.theme.IncomeGreen
+import com.autoledger.app.ui.theme.WarmAccent
+import kotlin.math.roundToLong
+
+/**
+ * 资产 tab: net worth hero, account cards (assets / liabilities) and the reimbursement inbox.
+ *
+ * Balance convention (see `LedgerRepository`): asset accounts hold "money you have", liability
+ * accounts hold "money you owe". Both are positive numbers in their own sense, so
+ * `净资产 = 总资产 - 总负债` is the only subtraction in the app.
+ */
+@Composable
+fun AssetsScreen(
+    state: MainUiState,
+    onAddAccount: (name: String, type: AccountType, balanceCents: Long, creditLimitCents: Long, cardLast4: String?) -> Unit,
+    onUpdateAccountBalance: (Account, Long) -> Unit,
+    onDeleteAccount: (Long) -> Unit,
+    onTransfer: (fromAccountId: Long, toAccountId: Long, amountCents: Long, note: String) -> Unit,
+    onMarkReimbursed: (Long) -> Unit
+) {
+    var addDialogVisible by remember { mutableStateOf(false) }
+    var transferDialogVisible by remember { mutableStateOf(false) }
+    var balanceTarget by remember { mutableStateOf<Account?>(null) }
+
+    val assets = state.assetAccounts
+    val liabilities = state.liabilityAccounts
+    val accountCount = assets.size + liabilities.size
+
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 108.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "资产",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "$accountCount 个账户 · ${state.activeLedgerName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(12.dp)) }
+
+        item {
+            NetWorthHero(
+                state = state,
+                onAddAccount = { addDialogVisible = true },
+                onTransfer = {
+                    if (accountCount >= 2) transferDialogVisible = true
+                }
+            )
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+
+        if (accountCount == 0) {
+            item {
+                EmptyState(
+                    icon = Icons.Rounded.AccountBalanceWallet,
+                    title = "还没有账户",
+                    message = "添加微信零钱、储蓄卡或信用卡，净资产就能自动算出来。",
+                    actionLabel = "新增账户",
+                    onAction = { addDialogVisible = true }
+                )
+            }
+        } else {
+            if (assets.isNotEmpty()) {
+                item { GroupHeader("资产账户", assets.size) }
+                assets.forEach { account ->
+                    item(key = "asset-${account.id}") {
+                        AccountCard(
+                            account = account,
+                            onClick = { balanceTarget = account }
+                        )
+                    }
+                }
+            }
+
+            if (liabilities.isNotEmpty()) {
+                item { Spacer(Modifier.height(10.dp)) }
+                item { GroupHeader("负债账户", liabilities.size) }
+                liabilities.forEach { account ->
+                    item(key = "liability-${account.id}") {
+                        AccountCard(
+                            account = account,
+                            onClick = { balanceTarget = account }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.pendingReimbursementTransactions.isNotEmpty()) {
+            item { Spacer(Modifier.height(12.dp)) }
+            item {
+                ReimbursementCard(
+                    transactions = state.pendingReimbursementTransactions,
+                    totalCents = state.pendingReimbursementCents,
+                    onMarkReimbursed = onMarkReimbursed
+                )
+            }
+        }
+    }
+
+    if (addDialogVisible) {
+        AddAccountDialog(
+            onConfirm = { name, type, balance, limit, last4 ->
+                onAddAccount(name, type, balance, limit, last4)
+                addDialogVisible = false
+            },
+            onDismiss = { addDialogVisible = false }
+        )
+    }
+
+    if (transferDialogVisible) {
+        TransferDialog(
+            accounts = state.accounts,
+            onConfirm = { fromId, toId, amount, note ->
+                onTransfer(fromId, toId, amount, note)
+                transferDialogVisible = false
+            },
+            onDismiss = { transferDialogVisible = false }
+        )
+    }
+
+    val editing = balanceTarget
+    if (editing != null) {
+        BalanceDialog(
+            account = editing,
+            onSave = { newBalance ->
+                onUpdateAccountBalance(editing, newBalance)
+                balanceTarget = null
+            },
+            onDelete = {
+                onDeleteAccount(editing.id)
+                balanceTarget = null
+            },
+            onDismiss = { balanceTarget = null }
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 净资产 hero
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun NetWorthHero(
+    state: MainUiState,
+    onAddAccount: () -> Unit,
+    onTransfer: () -> Unit
+) {
+    val gradient = Brush.linearGradient(
+        colors = listOf(MaterialTheme.colorScheme.primary, EmeraldDark)
+    )
+    val onCard = Color.White
+    val net = state.netWorthCents
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(gradient)
+            .padding(20.dp)
+    ) {
+        Column {
+            Text(
+                text = "净资产",
+                style = MaterialTheme.typography.labelLarge,
+                color = onCard.copy(alpha = 0.82f)
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = "¥",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = onCard.copy(alpha = 0.9f),
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = formatCentsGrouped(net),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = onCard,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (net < 0L) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "负债超过资产，注意还款节奏",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onCard.copy(alpha = 0.85f)
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeroMetric(
+                    label = "总资产",
+                    value = "¥" + formatCentsGrouped(state.totalAssetsCents),
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(28.dp)
+                        .background(onCard.copy(alpha = 0.24f))
+                )
+                Spacer(Modifier.width(16.dp))
+                HeroMetric(
+                    label = "总负债",
+                    value = "¥" + formatCentsGrouped(state.totalLiabilitiesCents),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HeroAction(
+                    icon = Icons.Rounded.Add,
+                    label = "新增账户",
+                    onClick = onAddAccount,
+                    modifier = Modifier.weight(1f)
+                )
+                HeroAction(
+                    icon = Icons.Rounded.SwapHoriz,
+                    label = "账户转账",
+                    onClick = onTransfer,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.8f)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun HeroAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.clickable { onClick() },
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.16f)
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 账户卡片
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun GroupHeader(title: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "$count 个",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun AccountCard(account: Account, onClick: () -> Unit) {
+    val tint = colorFromHex(account.colorHex)
+    val isLiability = account.type.isLiability
+    val limit = account.creditLimitCents
+    val usedRatio = if (isLiability && limit > 0L) {
+        (account.balanceCents.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onClick() }
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .background(tint.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = accountIcon(account.type),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = account.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 130.dp)
+                        )
+                        if (!account.cardLast4.isNullOrBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "尾号 ${account.cardLast4}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = account.type.displayName +
+                            if (isLiability) " · 待还" else " · 可用余额",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "¥" + formatCentsGrouped(account.balanceCents),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isLiability) WarmAccent else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+
+            if (isLiability && limit > 0L) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { usedRatio },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = if (usedRatio >= 0.9f) MaterialTheme.colorScheme.error else WarmAccent,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    strokeCap = StrokeCap.Round
+                )
+                Spacer(Modifier.height(5.dp))
+                val remaining = (limit - account.balanceCents).coerceAtLeast(0L)
+                Text(
+                    text = "已用 ¥${formatCentsGrouped(account.balanceCents)} / 额度 " +
+                        "¥${formatCentsGrouped(limit)} · 剩余 ¥${formatCentsGrouped(remaining)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 待报销
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ReimbursementCard(
+    transactions: List<Transaction>,
+    totalCents: Long,
+    onMarkReimbursed: (Long) -> Unit
+) {
+    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+        SectionCard(
+            title = "待报销",
+            subtitle = "${transactions.size} 笔 · 合计 ¥${formatCentsGrouped(totalCents)}"
+        ) {
+            transactions.take(6).forEach { transaction ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = transaction.merchant.ifBlank { "未知商户" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatShortDate(transaction.timestamp) +
+                                " · ${transaction.categoryName.ifBlank { "未分类" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "¥" + formatCents(transaction.amountCents),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = IncomeGreen.copy(alpha = 0.12f),
+                        modifier = Modifier.clickable { onMarkReimbursed(transaction.id) }
+                    ) {
+                        Text(
+                            text = "已报销",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IncomeGreen,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+            if (transactions.size > 6) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "还有 ${transactions.size - 6} 笔待报销，去明细里逐笔处理",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 对话框
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun AddAccountDialog(
+    onConfirm: (String, AccountType, Long, Long, String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(AccountType.WECHAT) }
+    var balanceText by remember { mutableStateOf("") }
+    var limitText by remember { mutableStateOf("") }
+    var last4 by remember { mutableStateOf("") }
+
+    val balanceCents = remember(balanceText) { parseYuanToCents(balanceText) }
+    val limitCents = remember(limitText) { parseYuanToCents(limitText) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("新增账户", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(18) },
+                    label = { Text("账户名称") },
+                    placeholder = { Text("例如：招商储蓄卡") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "账户类型",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                AccountType.values().toList().chunked(3).forEach { rowTypes ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowTypes.forEach { option ->
+                            TypeTile(
+                                label = option.displayName,
+                                selected = option == type,
+                                onClick = { type = option },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - rowTypes.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = balanceText,
+                    onValueChange = { input ->
+                        balanceText = input.filter { it.isDigit() || it == '.' }.take(12)
+                    },
+                    label = { Text(if (type.isLiability) "当前欠款（元）" else "当前余额（元）") },
+                    placeholder = { Text("0.00") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (type.isLiability) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = limitText,
+                        onValueChange = { input ->
+                            limitText = input.filter { it.isDigit() || it == '.' }.take(12)
+                        },
+                        label = { Text("信用额度（元，可选）") },
+                        placeholder = { Text("0.00") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = last4,
+                    onValueChange = { input ->
+                        last4 = input.filter { it.isDigit() }.take(4)
+                    },
+                    label = { Text("卡号后四位（可选）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        name,
+                        type,
+                        balanceCents,
+                        if (type.isLiability) limitCents else 0L,
+                        last4.ifBlank { null }
+                    )
+                },
+                enabled = name.isNotBlank()
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@Composable
+private fun BalanceDialog(
+    account: Account,
+    onSave: (Long) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember(account.id) { mutableStateOf(formatCents(account.balanceCents)) }
+    val cents = remember(text) { parseYuanToCents(text) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = account.name,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = account.type.displayName +
+                        if (account.type.isLiability) " · 欠款金额" else " · 余额",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { input ->
+                        text = input.filter { it.isDigit() || it == '.' }.take(12)
+                    },
+                    label = { Text("金额（元）") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.headlineSmall,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (account.type.isLiability && account.creditLimitCents > 0L) {
+                    Spacer(Modifier.height(8.dp))
+                    val remaining = (account.creditLimitCents - cents).coerceAtLeast(0L)
+                    Text(
+                        text = "额度 ¥${formatCentsGrouped(account.creditLimitCents)}，" +
+                            "改完后剩余 ¥${formatCentsGrouped(remaining)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "手工改余额不会生成账单，只校正当前数字。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(cents) }) { Text("保存") }
+        },
+        dismissButton = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "删除",
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
+
+@Composable
+private fun TransferDialog(
+    accounts: List<Account>,
+    onConfirm: (Long, Long, Long, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var fromId by remember { mutableStateOf(accounts.firstOrNull()?.id) }
+    var toId by remember { mutableStateOf(accounts.firstOrNull { it.id != fromId }?.id) }
+    var amountText by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+
+    val amountCents = remember(amountText) { parseYuanToCents(amountText) }
+    val canSave = amountCents > 0L && fromId != null && toId != null && fromId != toId
+    val sources = accounts.take(4)
+    val destinations = accounts.filter { it.id != fromId }.take(4)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("账户转账", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "转出账户",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                sources.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        pair.forEach { account ->
+                            TypeTile(
+                                label = account.name,
+                                selected = account.id == fromId,
+                                onClick = {
+                                    fromId = account.id
+                                    if (toId == account.id) {
+                                        toId = accounts.firstOrNull { it.id != account.id }?.id
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(2 - pair.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "转入账户",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                destinations.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        pair.forEach { account ->
+                            TypeTile(
+                                label = account.name,
+                                selected = account.id == toId,
+                                onClick = { toId = account.id },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(2 - pair.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { input ->
+                        amountText = input.filter { it.isDigit() || it == '.' }.take(12)
+                    },
+                    label = { Text("金额（元）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(40) },
+                    label = { Text("备注（可选）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val from = fromId
+                    val to = toId
+                    if (from != null && to != null) {
+                        onConfirm(from, to, amountCents, note)
+                    }
+                },
+                enabled = canSave
+            ) {
+                Text("转账")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@Composable
+private fun TypeTile(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.clickable { onClick() },
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        }
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(vertical = 9.dp, horizontal = 2.dp)
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 小工具
+// ---------------------------------------------------------------------------
+
+private fun parseYuanToCents(text: String): Long {
+    val cleaned = text
+        .replace(",", "")
+        .replace("¥", "")
+        .replace("￥", "")
+        .trim()
+    val parsed = cleaned.toDoubleOrNull() ?: 0.0
+    return (parsed * 100.0).roundToLong().coerceAtLeast(0L)
+}
+
+private fun accountIcon(type: AccountType): ImageVector = when (type) {
+    AccountType.WECHAT, AccountType.ALIPAY -> Icons.Rounded.Payments
+    AccountType.DEBIT_CARD, AccountType.CREDIT_CARD -> Icons.Rounded.CreditCard
+    AccountType.CASH -> Icons.Rounded.AccountBalanceWallet
+    AccountType.HUABEI -> Icons.Rounded.CreditCard
+    AccountType.INVESTMENT -> Icons.Rounded.Savings
+    AccountType.OTHER -> Icons.Rounded.AccountBalanceWallet
+}

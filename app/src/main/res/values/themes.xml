@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!--
+      Minimal shell theme. The real Material 3 colour scheme is built in Compose
+      (MaterialTheme with dynamic / custom ColorScheme), so this only needs to be a
+      NoActionBar window theme.
+
+      NOTE: the parent is the framework Material theme on purpose — the project does
+      not depend on com.google.android.material (MDC), which is what ships
+      Theme.Material3.* / Theme.MaterialComponents.*. Referencing those parents would
+      fail resource linking with "style/Theme.Material3... not found". Day/night is
+      handled by MaterialTheme in Compose, not by this XML theme.
+    -->
+    <style name="Theme.AutoLedger" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+</resources>

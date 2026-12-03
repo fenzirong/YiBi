@@ -1,0 +1,650 @@
+package com.autoledger.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.autoledger.app.model.Account
+import com.autoledger.app.model.AccountType
+import com.autoledger.app.model.Category
+import com.autoledger.app.model.LedgerBook
+import com.autoledger.app.model.PaymentChannel
+import com.autoledger.app.model.ReimbursementStatus
+import com.autoledger.app.model.Transaction
+import com.autoledger.app.model.TransactionType
+import com.autoledger.app.ui.theme.IncomeGreen
+import com.autoledger.app.ui.theme.channelColor
+import com.autoledger.app.ui.theme.typeColor
+import kotlin.math.roundToLong
+
+/**
+ * Add / edit sheet for one ledger row.
+ *
+ * Everything that can change a stored row is here: direction, amount, merchant, category, channel,
+ * account (and the destination account for a transfer), the book the row belongs to, free-form
+ * tags and the reimbursement flag.
+ *
+ * @param initial `null` when creating a new transaction, otherwise the row being edited
+ * @param categories every category; the picker only shows those matching the current direction
+ * @param accounts every account; used for the "从哪个账户" / "转到哪个账户" pickers
+ * @param ledgers every book; the picker is hidden unless the user keeps more than one
+ * @param activeLedgerId book pre-selected when [initial] is null
+ */
+@Composable
+fun TransactionEditorDialog(
+    initial: Transaction?,
+    categories: List<Category>,
+    accounts: List<Account>,
+    ledgers: List<LedgerBook>,
+    activeLedgerId: Long,
+    onDismiss: () -> Unit,
+    onSave: (
+        existingId: Long?,
+        amountCents: Long,
+        type: TransactionType,
+        categoryId: Long,
+        merchant: String,
+        channel: PaymentChannel,
+        note: String,
+        ledgerId: Long,
+        accountId: Long?,
+        toAccountId: Long?,
+        tags: List<String>,
+        reimbursementStatus: ReimbursementStatus
+    ) -> Unit,
+    onDelete: (Long) -> Unit
+) {
+    val isEditing = initial != null
+    val fallbackType = initial?.type ?: TransactionType.EXPENSE
+
+    var type by remember(initial?.id) { mutableStateOf(fallbackType) }
+    var amountText by remember(initial?.id) {
+        mutableStateOf(initial?.let { formatCents(it.amountCents) } ?: "")
+    }
+    var merchant by remember(initial?.id) { mutableStateOf(initial?.merchant ?: "") }
+    var note by remember(initial?.id) { mutableStateOf(initial?.note ?: "") }
+    var channel by remember(initial?.id) {
+        mutableStateOf(initial?.channel ?: PaymentChannel.MANUAL)
+    }
+    var selectedCategoryId by remember(initial?.id) {
+        mutableStateOf(
+            initial?.categoryId
+                ?: categories.firstOrNull { it.type == fallbackType }?.id
+                ?: 0L
+        )
+    }
+    var ledgerId by remember(initial?.id) {
+        mutableStateOf(initial?.ledgerId?.takeIf { it > 0L } ?: activeLedgerId)
+    }
+    var accountId by remember(initial?.id) {
+        mutableStateOf(initial?.accountId ?: accountForChannel(accounts, channel))
+    }
+    var toAccountId by remember(initial?.id) { mutableStateOf(initial?.toAccountId) }
+    var tagsText by remember(initial?.id) {
+        mutableStateOf(initial?.tags?.joinToString(", ") ?: "")
+    }
+    var reimbursement by remember(initial?.id) {
+        mutableStateOf(initial?.reimbursementStatus ?: ReimbursementStatus.NONE)
+    }
+
+    val directionLabels = listOf("支出", "收入", "转账")
+    val directionIndex = when (type) {
+        TransactionType.EXPENSE -> 0
+        TransactionType.INCOME -> 1
+        TransactionType.TRANSFER -> 2
+    }
+
+    val visibleCategories = categories.filter { it.type == type }
+    val amountCents = remember(amountText) { parseAmountCents(amountText) }
+    val tags = remember(tagsText) { parseTags(tagsText) }
+    val isTransfer = type == TransactionType.TRANSFER
+    val canSave = amountCents > 0L &&
+        (selectedCategoryId != 0L || isTransfer) &&
+        (!isTransfer || (accountId != null && toAccountId != null && accountId != toAccountId))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = if (isEditing) "编辑账单" else "记一笔",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                SegmentedChoice(
+                    options = directionLabels,
+                    selectedIndex = directionIndex,
+                    onSelect = { index ->
+                        val next = when (index) {
+                            1 -> TransactionType.INCOME
+                            2 -> TransactionType.TRANSFER
+                            else -> TransactionType.EXPENSE
+                        }
+                        if (next != type) {
+                            type = next
+                            val stillValid = categories.any {
+                                it.id == selectedCategoryId && it.type == next
+                            }
+                            if (!stillValid) {
+                                selectedCategoryId =
+                                    categories.firstOrNull { it.type == next }?.id ?: 0L
+                            }
+                            if (next == TransactionType.TRANSFER) {
+                                if (accountId == null) accountId = accounts.firstOrNull()?.id
+                                if (toAccountId == null) {
+                                    toAccountId = accounts.firstOrNull { it.id != accountId }?.id
+                                }
+                            } else {
+                                toAccountId = null
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { input ->
+                        amountText = input.filter { it.isDigit() || it == '.' }.take(12)
+                    },
+                    label = { Text("金额（元）") },
+                    placeholder = { Text("0.00") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.headlineSmall,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = merchant,
+                    onValueChange = { merchant = it.take(40) },
+                    label = {
+                        Text(
+                            when (type) {
+                                TransactionType.INCOME -> "来源"
+                                TransactionType.TRANSFER -> "转账说明"
+                                TransactionType.EXPENSE -> "商家 / 对方"
+                            }
+                        )
+                    },
+                    placeholder = { Text("例如：星巴克、工资") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // ---- 分类 --------------------------------------------------
+                Spacer(Modifier.height(14.dp))
+                SectionLabel("分类")
+                Spacer(Modifier.height(8.dp))
+
+                if (visibleCategories.isEmpty()) {
+                    Text(
+                        text = if (isTransfer) {
+                            "暂无转账分类，可直接保存，分类会自动留空"
+                        } else {
+                            "暂无分类，请先到「规则」页新增"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    visibleCategories.chunked(4).forEach { rowCategories ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowCategories.forEach { category ->
+                                CategoryPickerTile(
+                                    category = category,
+                                    selected = category.id == selectedCategoryId,
+                                    onClick = { selectedCategoryId = category.id },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(4 - rowCategories.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // ---- 支付渠道 ----------------------------------------------
+                if (!isTransfer) {
+                    Spacer(Modifier.height(14.dp))
+                    SectionLabel("支付渠道")
+                    Spacer(Modifier.height(8.dp))
+                    Column {
+                        PaymentChannel.values().toList().chunked(3).forEach { rowChannels ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowChannels.forEach { option ->
+                                    OptionTile(
+                                        label = option.displayName,
+                                        selected = option == channel,
+                                        accent = channelColor(option),
+                                        onClick = {
+                                            channel = option
+                                            // Follow the channel with a sensible account.
+                                            accountForChannel(accounts, option)?.let { match ->
+                                                accountId = match
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(3 - rowChannels.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- 账户 --------------------------------------------------
+                if (accounts.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    SectionLabel(if (isTransfer) "转出账户" else "账户")
+                    Spacer(Modifier.height(8.dp))
+                    Column {
+                        accounts.chunked(3).forEach { rowAccounts ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowAccounts.forEach { account ->
+                                    OptionTile(
+                                        label = account.name,
+                                        selected = account.id == accountId,
+                                        accent = colorFromHex(account.colorHex),
+                                        onClick = {
+                                            accountId = account.id
+                                            if (toAccountId == account.id) {
+                                                toAccountId = accounts.firstOrNull {
+                                                    it.id != account.id
+                                                }?.id
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(3 - rowAccounts.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isTransfer && accounts.size > 1) {
+                    Spacer(Modifier.height(14.dp))
+                    SectionLabel("转入账户")
+                    Spacer(Modifier.height(8.dp))
+                    Column {
+                        accounts.filter { it.id != accountId }.chunked(3).forEach { rowAccounts ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowAccounts.forEach { account ->
+                                    OptionTile(
+                                        label = account.name,
+                                        selected = account.id == toAccountId,
+                                        accent = IncomeGreen,
+                                        onClick = { toAccountId = account.id },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(3 - rowAccounts.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- 账本 --------------------------------------------------
+                if (ledgers.size > 1) {
+                    Spacer(Modifier.height(14.dp))
+                    SectionLabel("记账到")
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ledgers.take(3).forEach { ledger ->
+                            OptionTile(
+                                label = ledger.name,
+                                selected = ledger.id == ledgerId,
+                                accent = colorFromHex(ledger.colorHex),
+                                onClick = { ledgerId = ledger.id },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat((3 - ledgers.size).coerceAtLeast(0)) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                // ---- 报销 --------------------------------------------------
+                if (!isTransfer) {
+                    Spacer(Modifier.height(14.dp))
+                    SectionLabel("报销状态")
+                    Spacer(Modifier.height(8.dp))
+                    SegmentedChoice(
+                        options = listOf("无需", "待报销", "已报销"),
+                        selectedIndex = when (reimbursement) {
+                            ReimbursementStatus.NONE -> 0
+                            ReimbursementStatus.PENDING -> 1
+                            ReimbursementStatus.REIMBURSED -> 2
+                        },
+                        onSelect = { index ->
+                            reimbursement = when (index) {
+                                1 -> ReimbursementStatus.PENDING
+                                2 -> ReimbursementStatus.REIMBURSED
+                                else -> ReimbursementStatus.NONE
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // ---- 标签 --------------------------------------------------
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it.take(80) },
+                    label = { Text("标签（用逗号分隔）") },
+                    placeholder = { Text("出差, 报销, 聚会") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (tags.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        tags.take(4).forEach { tag ->
+                            TagPill(tag = tag)
+                        }
+                    }
+                }
+
+                // ---- 备注 --------------------------------------------------
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(120) },
+                    label = { Text("备注（可选）") },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (isEditing && initial != null) {
+                    Spacer(Modifier.height(10.dp))
+                    val stamp = buildString {
+                        append("原始渠道：")
+                        append(initial.channel.displayName)
+                        initial.cardLast4?.let { append(" · 尾号 $it") }
+                        if (initial.accountName.isNotBlank()) append(" · ${initial.accountName}")
+                    }
+                    Text(
+                        text = stamp,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        initial?.id,
+                        amountCents,
+                        type,
+                        selectedCategoryId,
+                        merchant,
+                        channel,
+                        note,
+                        ledgerId,
+                        accountId,
+                        if (isTransfer) toAccountId else null,
+                        tags,
+                        reimbursement
+                    )
+                },
+                enabled = canSave
+            ) {
+                Text(if (isEditing) "保存修改" else "保存")
+            }
+        },
+        dismissButton = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isEditing && initial != null) {
+                    TextButton(
+                        onClick = {
+                            onDelete(initial.id)
+                            onDismiss()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "删除",
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 小工具
+// ---------------------------------------------------------------------------
+
+/** `"1,234.5"` / `"¥35.80"` -> cents, never negative. */
+private fun parseAmountCents(text: String): Long {
+    val cleaned = text
+        .replace(",", "")
+        .replace("¥", "")
+        .replace("￥", "")
+        .trim()
+    val parsed = cleaned.toDoubleOrNull() ?: 0.0
+    return (parsed * 100.0).roundToLong().coerceAtLeast(0L)
+}
+
+/** `"出差, 报销 聚会"` -> `["出差", "报销", "聚会"]` (deduplicated, leading `#` stripped). */
+private fun parseTags(text: String): List<String> {
+    val result = LinkedHashSet<String>()
+    text.split(',', '，', '、', ' ', '\n', '\t').forEach { raw ->
+        val tag = raw.trim().removePrefix("#").take(16)
+        if (tag.isNotEmpty()) result.add(tag)
+    }
+    return result.toList()
+}
+
+/** Default account for a payment channel: 微信 -> 微信零钱, 支付宝 -> 支付宝余额, … */
+private fun accountForChannel(accounts: List<Account>, channel: PaymentChannel): Long? {
+    val wanted = when (channel) {
+        PaymentChannel.WECHAT -> AccountType.WECHAT
+        PaymentChannel.ALIPAY -> AccountType.ALIPAY
+        PaymentChannel.BANK_CARD, PaymentChannel.UNIONPAY -> AccountType.DEBIT_CARD
+        PaymentChannel.MANUAL, PaymentChannel.OTHER_APP -> null
+    }
+    if (wanted == null) return accounts.firstOrNull()?.id
+    return accounts.firstOrNull { it.type == wanted }?.id ?: accounts.firstOrNull()?.id
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun CategoryPickerTile(
+    category: Category,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = colorFromHex(category.colorHex)
+    Column(
+        modifier = modifier
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .background(
+                    color = if (selected) tint.copy(alpha = 0.22f) else tint.copy(alpha = 0.10f),
+                    shape = CircleShape
+                )
+                .then(
+                    if (selected) Modifier.border(1.5.dp, tint, CircleShape) else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = categoryIconFor(category.iconName),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = category.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun OptionTile(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.clickable { onClick() },
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            accent.copy(alpha = 0.16f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        }
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(vertical = 9.dp, horizontal = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun TagPill(tag: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    ) {
+        Text(
+            text = "#$tag",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+/** Non-composable helper so callers can tint an amount consistently. */
+fun amountToneColor(type: TransactionType): Color =
+    if (type == TransactionType.INCOME) IncomeGreen else typeColor(type)

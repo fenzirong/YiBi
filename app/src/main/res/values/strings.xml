@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">一笔</string>
+    <string name="app_display_title">一笔</string>
+    <string name="notification_listener_label">一笔 · 支付通知监听</string>
+    <string name="sms_receiver_label">一笔 · 银行短信监听</string>
+    <string name="accessibility_service_label">一笔 · 支付页辅助识别</string>
+    <string name="accessibility_service_description">一笔无障碍辅助服务：仅在开启兜底模式时识别微信/支付宝支付成功页面并自动记账，绝不上传任何隐私数据。</string>
+    <string name="notification_channel_name">自动记账通知</string>
+    <string name="notification_channel_desc">捕获微信、支付宝及银行卡交易并自动入账后的轻量化提醒</string>
+</resources>
