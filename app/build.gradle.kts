@@ -54,6 +54,19 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    // 单测失败时把 expected/actual 打进 CI 日志，否则日志里只剩一行 "AssertionError at X.kt:NN"。
+    testOptions {
+        unitTests.all {
+            it.testLogging {
+                events("failed")
+                exceptionFormat =
+                    org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                showStackTraces = true
+                showCauses = true
+            }
+        }
+    }
 }
 
 // Room schema export for migration testing.
