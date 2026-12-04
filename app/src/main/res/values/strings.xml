@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">一笔</string>
     <string name="app_display_title">一笔</string>
+    <string name="quick_tile_label">一笔速记</string>
     <string name="notification_listener_label">一笔 · 支付通知监听</string>
     <string name="sms_receiver_label">一笔 · 银行短信监听</string>
     <string name="accessibility_service_label">一笔 · 支付页辅助识别</string>

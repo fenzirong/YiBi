@@ -1,9 +1,15 @@
 package com.autoledger.app
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -31,13 +37,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.autoledger.app.capture.SampleNotifications
 import com.autoledger.app.di.AppContainer
 import com.autoledger.app.model.CaptureSource
 import com.autoledger.app.model.Transaction
+import com.autoledger.app.quick.QuickActionIntents
 import com.autoledger.app.ui.MainViewModel
+import com.autoledger.app.ui.components.QuickRecordDialog
 import com.autoledger.app.ui.components.TransactionEditorDialog
 import com.autoledger.app.ui.screens.AssetsScreen
 import com.autoledger.app.ui.screens.BillsScreen
@@ -45,28 +54,85 @@ import com.autoledger.app.ui.screens.RulesScreen
 import com.autoledger.app.ui.screens.SettingsScreen
 import com.autoledger.app.ui.screens.StatsScreen
 import com.autoledger.app.ui.theme.AutoLedgerTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+private sealed interface IncomingAction {
+    data class SharedImage(val uri: Uri, val seq: Long) : IncomingAction
+    data class DeepLink(val uriString: String, val seq: Long) : IncomingAction
+    data class OpenQuickRecord(val seq: Long) : IncomingAction
+}
 
 /**
  * Single-activity host for 一笔 (YiBi).
  *
- * Edge-to-edge Compose shell: five bottom tabs (明细 / 资产 / 统计 / 规则 / 设置), a FAB that opens
- * the manual-entry editor on the ledger tab, and one snackbar host wired to [MainViewModel]'s
- * transient messages.
+ * Edge-to-edge Compose shell with five bottom tabs (明细 / 资产 / 统计 / 规则 / 设置) and three
+ * zero-permission entry points:
+ *  1. Share payment screenshot (`ACTION_SEND` `image/*`) or system Photo Picker -> offline OCR.
+ *  2. Quick Settings Tile (`QuickRecordTileService`) & in-app button -> natural-language quick entry.
+ *  3. DeepLink (`yibi://record?...` / `yibi://add?...`) -> automated recording or 1-tap confirm.
  */
 class MainActivity : ComponentActivity() {
+
+    private var actionSeq: Long = 0L
+    private val _incomingAction = MutableStateFlow<IncomingAction?>(null)
+    private val incomingAction: StateFlow<IncomingAction?> = _incomingAction.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // `AutoLedgerApp.instance` is nullable (it is only set in Application.onCreate), so read the
-        // graph from the activity's own Application reference instead of the static holder.
+        dispatchIncomingIntent(intent)
+
         val container: AppContainer = (application as AutoLedgerApp).container
         setContent {
             AutoLedgerTheme {
-                AutoLedgerRoot(container = container)
+                AutoLedgerRoot(
+                    container = container,
+                    incomingActionFlow = incomingAction,
+                    onIncomingActionConsumed = { _incomingAction.value = null }
+                )
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchIncomingIntent(intent)
+    }
+
+    private fun dispatchIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when {
+            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true -> {
+                val uri = extractStreamUri(intent)
+                if (uri != null) {
+                    _incomingAction.value = IncomingAction.SharedImage(uri, ++actionSeq)
+                }
+            }
+
+            intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals("yibi", ignoreCase = true) -> {
+                val uriString = intent.dataString
+                if (!uriString.isNullOrBlank()) {
+                    _incomingAction.value = IncomingAction.DeepLink(uriString, ++actionSeq)
+                }
+            }
+
+            intent.getBooleanExtra(QuickActionIntents.EXTRA_OPEN_QUICK_RECORD, false) -> {
+                intent.removeExtra(QuickActionIntents.EXTRA_OPEN_QUICK_RECORD)
+                _incomingAction.value = IncomingAction.OpenQuickRecord(++actionSeq)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractStreamUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
 }
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
@@ -78,17 +144,69 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun AutoLedgerRoot(container: AppContainer) {
+private fun AutoLedgerRoot(
+    container: AppContainer,
+    incomingActionFlow: StateFlow<IncomingAction?>,
+    onIncomingActionConsumed: () -> Unit
+) {
+    val context = LocalContext.current
     val viewModel: MainViewModel = viewModel(factory = MainViewModel.factory(container))
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val incomingAction by incomingActionFlow.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var editorVisible by rememberSaveable { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<Transaction?>(null) }
+    var quickRecordVisible by rememberSaveable { mutableStateOf(false) }
 
-    // One-tap sample for the empty state: prefer a notification sample so the notification
-    // pipeline (filter -> parse -> classify -> dedup) is what gets exercised.
+    // Zero-permission system Photo Picker for payment screenshot OCR.
+    val pickReceiptLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            quickRecordVisible = false
+            viewModel.recognizeReceiptImage(context, uri)
+        }
+    }
+    val launchReceiptPicker: () -> Unit = {
+        pickReceiptLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    // Handle share-image, yibi:// DeepLink, and Quick Settings Tile intents.
+    LaunchedEffect(incomingAction) {
+        val action = incomingAction ?: return@LaunchedEffect
+        when (action) {
+            is IncomingAction.SharedImage -> {
+                selectedTab = MainTab.BILLS.ordinal
+                viewModel.recognizeReceiptImage(context, action.uri)
+            }
+
+            is IncomingAction.DeepLink -> {
+                selectedTab = MainTab.BILLS.ordinal
+                viewModel.handleDeepLink(action.uriString)
+            }
+
+            is IncomingAction.OpenQuickRecord -> {
+                selectedTab = MainTab.BILLS.ordinal
+                viewModel.clearQuickTextPreview()
+                quickRecordVisible = true
+            }
+        }
+        onIncomingActionConsumed()
+    }
+
+    // Open pre-filled TransactionEditorDialog when OCR or DeepLink (auto=false) produces a draft.
+    LaunchedEffect(state.pendingEditorDraft) {
+        val draft = state.pendingEditorDraft
+        if (draft != null) {
+            editingTransaction = draft
+            editorVisible = true
+        }
+    }
+
     val quickSample = remember {
         SampleNotifications.samples.firstOrNull { it.event.source == CaptureSource.NOTIFICATION }
             ?: SampleNotifications.samples.firstOrNull()
@@ -156,7 +274,12 @@ private fun AutoLedgerRoot(container: AppContainer) {
                         if (sample != null) {
                             viewModel.commitSimulatedEvent(sample.event)
                         }
-                    }
+                    },
+                    onOpenQuickRecord = {
+                        viewModel.clearQuickTextPreview()
+                        quickRecordVisible = true
+                    },
+                    onPickReceiptImage = launchReceiptPicker
                 )
 
                 MainTab.ASSETS -> AssetsScreen(
@@ -199,10 +322,34 @@ private fun AutoLedgerRoot(container: AppContainer) {
                     onImportOfficialCsv = viewModel::importOfficialCsv,
                     onExportBackupJson = viewModel::exportBackupJson,
                     onRestoreBackupJson = viewModel::restoreBackupJson,
-                    onPreviewFloatingOverlay = viewModel::previewFloatingOverlay
+                    onPreviewFloatingOverlay = viewModel::previewFloatingOverlay,
+                    onOpenQuickRecord = {
+                        viewModel.clearQuickTextPreview()
+                        quickRecordVisible = true
+                    },
+                    onPickReceiptImage = launchReceiptPicker,
+                    onTestDeepLink = viewModel::handleDeepLink
                 )
             }
         }
+    }
+
+    if (quickRecordVisible) {
+        QuickRecordDialog(
+            preview = state.quickTextPreview,
+            isOcrProcessing = state.isOcrProcessing,
+            onInputChanged = viewModel::previewQuickText,
+            onCommit = { text ->
+                viewModel.commitQuickText(text) {
+                    quickRecordVisible = false
+                }
+            },
+            onPickReceiptImage = launchReceiptPicker,
+            onDismiss = {
+                quickRecordVisible = false
+                viewModel.clearQuickTextPreview()
+            }
+        )
     }
 
     if (editorVisible) {
@@ -215,11 +362,12 @@ private fun AutoLedgerRoot(container: AppContainer) {
             onDismiss = {
                 editorVisible = false
                 editingTransaction = null
+                viewModel.consumePendingEditorDraft()
             },
             onSave = { existingId, amountCents, type, categoryId, merchant, channel, note,
                 ledgerId, accountId, toAccountId, tags, reimbursementStatus ->
                 viewModel.saveManualTransaction(
-                    existingId = existingId,
+                    existingId = existingId?.takeIf { it > 0L },
                     amountCents = amountCents,
                     type = type,
                     categoryId = categoryId,
@@ -234,11 +382,15 @@ private fun AutoLedgerRoot(container: AppContainer) {
                 )
                 editorVisible = false
                 editingTransaction = null
+                viewModel.consumePendingEditorDraft()
             },
             onDelete = { id ->
-                viewModel.deleteTransaction(id)
+                if (id > 0L) {
+                    viewModel.deleteTransaction(id)
+                }
                 editorVisible = false
                 editingTransaction = null
+                viewModel.consumePendingEditorDraft()
             }
         )
     }

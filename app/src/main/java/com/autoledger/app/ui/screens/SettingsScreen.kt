@@ -31,9 +31,12 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Restore
@@ -44,6 +47,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -60,7 +64,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,6 +126,9 @@ fun SettingsScreen(
     onExportBackupJson: ((String) -> Unit) -> Unit,
     onRestoreBackupJson: (String) -> Unit,
     onPreviewFloatingOverlay: () -> Unit,
+    onOpenQuickRecord: () -> Unit = {},
+    onPickReceiptImage: () -> Unit = {},
+    onTestDeepLink: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -202,6 +212,15 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item { BrandHeader(transactionCount = state.allTransactions.size) }
+
+        item {
+            ZeroPermissionCard(
+                isOcrProcessing = state.isOcrProcessing,
+                onOpenQuickRecord = onOpenQuickRecord,
+                onPickReceiptImage = onPickReceiptImage,
+                onTestDeepLink = onTestDeepLink
+            )
+        }
 
         item {
             SectionCard(
@@ -484,6 +503,221 @@ private fun BrandHeader(transactionCount: Int) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// 零权限快捷记账中心
+// ---------------------------------------------------------------------------
+
+/** DeepLink 示例串：文档、剪贴板与「一键测试」共用同一份，避免三处各写一遍写错。 */
+private const val DEEP_LINK_SAMPLE: String =
+    "yibi://record?amount=19.9&merchant=瑞幸咖啡&channel=wechat&auto=true"
+
+/**
+ * 零权限快捷记账中心。
+ *
+ * 三条入口都不申请通知读取 / 无障碍 / 短信这类敏感权限：
+ *  1. 支付截图离线 OCR —— 系统分享进「一笔」，或在应用内直接选图；
+ *  2. 一句话速记 + 通知栏磁贴 —— 下拉通知栏编辑磁贴，一键拉起速记；
+ *  3. `yibi://` DeepLink —— 让快捷指令 / 脚本 / 其他 App 直接把账记进来。
+ */
+@Composable
+private fun ZeroPermissionCard(
+    isOcrProcessing: Boolean,
+    onOpenQuickRecord: () -> Unit,
+    onPickReceiptImage: () -> Unit,
+    onTestDeepLink: (String) -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    SectionCard(
+        title = "零权限快捷记账中心",
+        subtitle = "一个敏感权限都不给，也能把账记上 —— 三条离线入口随时可用"
+    ) {
+        // ---- 1. 支付截图离线 OCR ------------------------------------------
+        QuickEntryHeader(
+            index = "1",
+            icon = Icons.Rounded.DocumentScanner,
+            title = "支付截图离线 OCR",
+            subtitle = "截图不出手机，识别完全在本机完成"
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "微信 / 支付宝 / 银行 App 里截一张支付详情图，在系统分享面板选「一笔」即可；" +
+                "也可以直接点下面的按钮挑一张截图。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(onClick = onPickReceiptImage) {
+                Icon(
+                    imageVector = Icons.Rounded.DocumentScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("选择支付截图")
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = if (isOcrProcessing) "正在离线识别…" else "支持 PNG / JPG / 网页长截图",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isOcrProcessing) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+
+        CardDivider()
+
+        // ---- 2. 一句话速记 & 状态栏磁贴 -----------------------------------
+        QuickEntryHeader(
+            index = "2",
+            icon = Icons.Rounded.Bolt,
+            title = "一句话速记 & 状态栏磁贴",
+            subtitle = "「瑞幸咖啡 19.9 微信 #工作餐」一句话就是一笔账"
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "下拉通知栏 → 点右上角铅笔编辑 → 把「一笔速记」磁贴拖进快捷面板。" +
+                "以后点一下磁贴就能直接输入，不必先打开 App。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        FilledTonalButton(onClick = onOpenQuickRecord) {
+            Icon(
+                imageVector = Icons.Rounded.Bolt,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("打开一句话速记")
+        }
+
+        CardDivider()
+
+        // ---- 3. DeepLink 自动化接口 ---------------------------------------
+        QuickEntryHeader(
+            index = "3",
+            icon = Icons.Rounded.Link,
+            title = "DeepLink 自动化接口",
+            subtitle = "交给快捷指令 / 自动化脚本，一句话把账推给「一笔」"
+        )
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = DEEP_LINK_SAMPLE,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "参数：amount 金额 · merchant 商户 · channel 渠道(wechat/alipay/bank) · " +
+                "text 一句话原文 · auto=true 免确认直接入账",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(DEEP_LINK_SAMPLE))
+                    copied = true
+                }
+            ) {
+                Icon(
+                    imageVector = if (copied) {
+                        Icons.Rounded.CheckCircle
+                    } else {
+                        Icons.Rounded.ContentCopy
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (copied) "已复制" else "复制示例链接")
+            }
+            Spacer(Modifier.width(10.dp))
+            Button(onClick = { onTestDeepLink(DEEP_LINK_SAMPLE) }) {
+                Text("一键测试 DeepLink")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "示例链接里的金额与商户只是演示值，测试后可在明细里直接删除。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** 序号 + 图标 + 标题的小标题行，让三步入口读起来像一条流程。 */
+@Composable
+private fun QuickEntryHeader(
+    index: String,
+    icon: ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .background(MaterialTheme.colorScheme.primary, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = index,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimary
+            )
+        }
+        Spacer(Modifier.width(9.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(7.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** 卡片内部的分段线，比 HorizontalDivider 更轻。 */
+@Composable
+private fun CardDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 14.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    )
 }
 
 // ---------------------------------------------------------------------------

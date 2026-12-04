@@ -10,8 +10,12 @@ import com.autoledger.app.data.AutoLedgerDatabase
 import com.autoledger.app.data.LedgerRepository
 import com.autoledger.app.data.SettingsStore
 import com.autoledger.app.model.AutoRecordHandler
+import com.autoledger.app.ocr.ReceiptOcrRecognizer
+import com.autoledger.app.ocr.ReceiptTextParser
 import com.autoledger.app.parser.BillParserEngine
 import com.autoledger.app.parser.DeduplicationEngine
+import com.autoledger.app.parser.NaturalLanguageBillParser
+import com.autoledger.app.quick.DeepLinkParser
 import com.autoledger.app.stats.CsvExporter
 import com.autoledger.app.stats.StatisticsCalculator
 import com.autoledger.app.transfer.BillCsvImporter
@@ -44,6 +48,27 @@ class AppContainer(context: Context) {
     val dedupEngine: DeduplicationEngine = DeduplicationEngine()
 
     val classifier: CategoryClassifier = CategoryClassifier()
+
+    // ---- zero-permission quick capture ------------------------------------
+    // 三条零权限入口（截图 OCR / 一句话速记 / yibi:// 快捷指令）共用这三个无状态对象；
+    // 它们都不碰数据库、不发网络请求，构造零副作用，所以可以直接放进 eager 图里。
+
+    /** 本地离线中文 OCR：只在 UI 主动传入图片 Uri 时才真正跑识别。 */
+    val receiptOcrRecognizer: ReceiptOcrRecognizer = ReceiptOcrRecognizer()
+
+    /** 把 OCR 出来的小票文本解析成 [com.autoledger.app.model.ParsedBill]。 */
+    val receiptTextParser: ReceiptTextParser = ReceiptTextParser()
+
+    /** 「一句话速记」的自然语言解析：口语 -> [com.autoledger.app.parser.NaturalLanguageBillParser.QuickDraft]。 */
+    val naturalLanguageParser: NaturalLanguageBillParser = NaturalLanguageBillParser()
+
+    /**
+     * `yibi://record?...` 深链解析。
+     *
+     * 依赖 [naturalLanguageParser]：短链里的 `text` 参数仍然走同一套口语解析，保证三个入口
+     * 对「午饭 32 微信」这类输入的理解完全一致。
+     */
+    val deepLinkParser: DeepLinkParser = DeepLinkParser(naturalLanguageParser)
 
     // ---- capture ----------------------------------------------------------
 

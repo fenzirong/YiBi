@@ -22,7 +22,10 @@ enum class CaptureSource(val displayName: String) {
     MANUAL("手动录入"),
     SIMULATOR("模拟测试"),
     CSV_IMPORT("账单导入"),
-    RECURRING("周期记账")
+    RECURRING("周期记账"),
+    OCR("截图识别"),
+    QUICK_TEXT("一句话速记"),
+    DEEPLINK("快捷指令")
 }
 
 enum class RuleMatchType(val displayName: String) {

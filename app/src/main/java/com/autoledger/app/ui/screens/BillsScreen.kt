@@ -23,10 +23,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Receipt
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -97,7 +100,9 @@ fun BillsScreen(
     onCalendarMonthChange: (year: Int, month: Int) -> Unit,
     onCalendarDaySelected: (Int?) -> Unit,
     onTransactionClick: (Transaction) -> Unit,
-    onQuickSimulate: () -> Unit
+    onQuickSimulate: () -> Unit,
+    onOpenQuickRecord: () -> Unit = {},
+    onPickReceiptImage: () -> Unit = {}
 ) {
     var calendarMode by rememberSaveable { mutableStateOf(false) }
     var ledgerPickerVisible by rememberSaveable { mutableStateOf(false) }
@@ -126,8 +131,17 @@ fun BillsScreen(
                 state = state,
                 calendarMode = calendarMode,
                 onToggleMode = { calendarMode = !calendarMode },
-                onLedgerClick = { ledgerPickerVisible = true }
+                onLedgerClick = { ledgerPickerVisible = true },
+                onOpenQuickRecord = onOpenQuickRecord,
+                onPickReceiptImage = onPickReceiptImage
             )
+        }
+
+        if (state.isOcrProcessing) {
+            item {
+                Spacer(Modifier.height(8.dp))
+                OcrProgressBanner()
+            }
         }
 
         item { Spacer(Modifier.height(8.dp)) }
@@ -240,57 +254,143 @@ private fun BillsTopBar(
     state: MainUiState,
     calendarMode: Boolean,
     onToggleMode: () -> Unit,
-    onLedgerClick: () -> Unit
+    onLedgerClick: () -> Unit,
+    onOpenQuickRecord: () -> Unit,
+    onPickReceiptImage: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp, top = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = 20.dp, end = 16.dp, top = 14.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "一笔",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "自动记账 · ${state.calendarMonth} 月已记 ${state.monthTransactionCount} 笔",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "一笔",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "自动记账 · ${state.calendarMonth} 月已记 ${state.monthTransactionCount} 笔",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            LedgerPill(
+                name = state.activeLedgerName,
+                color = state.ledgers.firstOrNull { it.id == state.activeLedgerId }
+                    ?.let { colorFromHex(it.colorHex) }
+                    ?: MaterialTheme.colorScheme.primary,
+                onClick = onLedgerClick
             )
         }
 
-        LedgerPill(
-            name = state.activeLedgerName,
-            color = state.ledgers.firstOrNull { it.id == state.activeLedgerId }
-                ?.let { colorFromHex(it.colorHex) }
-                ?: MaterialTheme.colorScheme.primary,
-            onClick = onLedgerClick
-        )
+        Spacer(Modifier.height(10.dp))
 
-        Spacer(Modifier.width(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 两条零权限入口：速记（一句话解析）与识图（离线 OCR），全程不碰敏感权限。
+            QuickActionPill(
+                icon = Icons.Rounded.Bolt,
+                label = "速记",
+                contentDescription = "打开一句话速记",
+                onClick = onOpenQuickRecord
+            )
 
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surface
-        ) {
-            Row(modifier = Modifier.padding(2.dp)) {
-                ViewModeIcon(
-                    icon = Icons.Rounded.ReceiptLong,
-                    selected = !calendarMode,
-                    contentDescription = "列表视图",
-                    onClick = { if (calendarMode) onToggleMode() }
-                )
-                ViewModeIcon(
-                    icon = Icons.Rounded.CalendarMonth,
-                    selected = calendarMode,
-                    contentDescription = "日历视图",
-                    onClick = { if (!calendarMode) onToggleMode() }
-                )
+            Spacer(Modifier.width(6.dp))
+
+            QuickActionPill(
+                icon = Icons.Rounded.DocumentScanner,
+                label = "识图",
+                contentDescription = "选择支付截图离线识别",
+                onClick = onPickReceiptImage
+            )
+
+            Spacer(Modifier.weight(1f))
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Row(modifier = Modifier.padding(2.dp)) {
+                    ViewModeIcon(
+                        icon = Icons.Rounded.ReceiptLong,
+                        selected = !calendarMode,
+                        contentDescription = "列表视图",
+                        onClick = { if (calendarMode) onToggleMode() }
+                    )
+                    ViewModeIcon(
+                        icon = Icons.Rounded.CalendarMonth,
+                        selected = calendarMode,
+                        contentDescription = "日历视图",
+                        onClick = { if (!calendarMode) onToggleMode() }
+                    )
+                }
             }
+        }
+    }
+}
+
+/** 紧凑的「胶囊按钮」：图标 + 文字，用 tonal 底色承载零权限入口。 */
+@Composable
+private fun QuickActionPill(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+/** OCR 进行中的细线进度条 + 说明，只在 `state.isOcrProcessing` 为真时出现。 */
+@Composable
+private fun OcrProgressBanner() {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                text = "正在离线识别支付截图...",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            )
         }
     }
 }

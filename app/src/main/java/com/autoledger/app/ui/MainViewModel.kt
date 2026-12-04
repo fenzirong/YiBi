@@ -1,8 +1,11 @@
 package com.autoledger.app.ui
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.autoledger.app.classifier.ClassificationResult
 import com.autoledger.app.di.AppContainer
 import com.autoledger.app.model.Account
 import com.autoledger.app.model.AccountType
@@ -14,6 +17,7 @@ import com.autoledger.app.model.ClassificationRule
 import com.autoledger.app.model.DaySummary
 import com.autoledger.app.model.LedgerBook
 import com.autoledger.app.model.ParseSimulationResult
+import com.autoledger.app.model.ParsedBill
 import com.autoledger.app.model.PaymentChannel
 import com.autoledger.app.model.RawPaymentEvent
 import com.autoledger.app.model.RecurrenceFrequency
@@ -25,6 +29,7 @@ import com.autoledger.app.model.StatsSummary
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.model.TransactionFilter
 import com.autoledger.app.model.TransactionType
+import com.autoledger.app.parser.NaturalLanguageBillParser
 import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.components.formatCentsGrouped
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,7 +84,20 @@ data class MainUiState(
     val calendarMonth: Int = LocalDate.now().monthValue,
     /** Day-of-month -> totals for the visible calendar month. */
     val calendarDaySummaries: Map<Int, DaySummary> = emptyMap(),
-    val selectedCalendarDay: Int? = null
+    val selectedCalendarDay: Int? = null,
+    // ---- zero-permission quick capture --------------------------------------
+    /**
+     * 已经预填好、只差用户点「保存」的一条账单。
+     *
+     * 截图 OCR 与 `yibi://` 深链都走这条路：`id = 0L` 表示还没入库，`TransactionEditorDialog`
+     * 拿到它就能省掉全部手填步骤。用户关掉弹窗后必须调用
+     * [MainViewModel.consumePendingEditorDraft]，否则下次打开编辑器会重复预填。
+     */
+    val pendingEditorDraft: Transaction? = null,
+    /** OCR 正在跑（本地离线识别，通常 1~2 秒），UI 用它显示进度指示。 */
+    val isOcrProcessing: Boolean = false,
+    /** 「一句话速记」的实时解析预览：边打字边显示金额 / 分类 / 解析失败原因。 */
+    val quickTextPreview: QuickRecordPreview? = null
 ) {
     val monthBalanceCents: Long get() = monthIncomeCents - monthExpenseCents
 
@@ -161,6 +179,24 @@ data class MainUiState(
 }
 
 /**
+ * 「一句话速记」的解析预览。
+ *
+ * 保留 [input] 是为了让 UI 能在用户改动输入后判断预览是否过期（`preview.input != currentText`
+ * 即视为过期），不必二次解析。解析失败时 [draft] 为 `null`，原因放在 [errorMessage]；
+ * 解析成功但分类没命中时 [matchedCategoryId] 仍然是兜底分类（见
+ * [com.autoledger.app.classifier.CategoryClassifier] 第三级兜底），不会是 `null`。
+ */
+data class QuickRecordPreview(
+    val input: String,
+    /** 口语解析结果；`null` 表示这句话没解析出金额，见 [errorMessage]。 */
+    val draft: NaturalLanguageBillParser.QuickDraft?,
+    /** 分类器给出的分类 id；解析失败时为 `null`。 */
+    val matchedCategoryId: Long?,
+    val matchedCategoryName: String?,
+    val errorMessage: String?
+)
+
+/**
  * UI state owner for YiBi (一笔).
  *
  * Every repository / engine stream is collapsed into a single [uiState] flow so screens never
@@ -178,6 +214,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val backupManager = container.jsonBackupManager
     private val recurringScheduler = container.recurringScheduler
     private val floatingOverlay = container.floatingConfirmOverlay
+    // Zero-permission capture: all four are stateless and construct-or-free, no I/O.
+    private val classifier = container.classifier
+    private val naturalLanguageParser = container.naturalLanguageParser
+    private val deepLinkParser = container.deepLinkParser
+    private val receiptOcrRecognizer = container.receiptOcrRecognizer
+    private val receiptTextParser = container.receiptTextParser
 
     /** Search text / book / channel / type / account / reimbursement / tag, in one object. */
     private val transactionFilter = MutableStateFlow(TransactionFilter())
@@ -189,6 +231,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val calendarYear = MutableStateFlow(LocalDate.now().year)
     private val calendarMonth = MutableStateFlow(LocalDate.now().monthValue)
     private val selectedCalendarDay = MutableStateFlow<Int?>(null)
+    // ---- zero-permission quick capture --------------------------------------
+    private val quickTextPreview = MutableStateFlow<QuickRecordPreview?>(null)
+    private val ocrProcessing = MutableStateFlow(false)
+    private val pendingEditorDraft = MutableStateFlow<Transaction?>(null)
 
     // ---- raw repository snapshots ------------------------------------------
 
@@ -220,6 +266,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val simulation: ParseSimulationResult?,
         val simulating: Boolean,
         val snackbar: String?
+    )
+
+    /** The three quick-capture streams, folded together so the top-level `combine` stays at 5 inputs. */
+    private data class QuickCaptureUi(
+        val preview: QuickRecordPreview?,
+        val ocrProcessing: Boolean,
+        val pendingDraft: Transaction?
     )
 
     private val ledgerFlow = combine(
@@ -256,12 +309,21 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         TransientUi(sim, busy, message)
     }
 
+    private val quickCaptureFlow = combine(
+        quickTextPreview,
+        ocrProcessing,
+        pendingEditorDraft
+    ) { preview, processing, pending ->
+        QuickCaptureUi(preview, processing, pending)
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         coreFlow,
         filterFlow,
         calendarFlow,
-        transientFlow
-    ) { core, filters, calendar, transient ->
+        transientFlow,
+        quickCaptureFlow
+    ) { core, filters, calendar, transient, quick ->
         val settings = core.ledger.settings
         val configuredLedgerId = filters.filter.ledgerId ?: settings.activeLedgerId
         val resolvedLedgerId = if (configuredLedgerId > 0L) configuredLedgerId else DEFAULT_LEDGER_ID
@@ -310,7 +372,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             calendarYear = calendar.year,
             calendarMonth = calendar.month,
             calendarDaySummaries = daySummaries,
-            selectedCalendarDay = calendar.selectedDay
+            selectedCalendarDay = calendar.selectedDay,
+            pendingEditorDraft = quick.pendingDraft,
+            isOcrProcessing = quick.ocrProcessing,
+            quickTextPreview = quick.preview
         )
     }.stateIn(
         scope = viewModelScope,
@@ -829,6 +894,331 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             onDelete = { id -> deleteTransaction(id) }
         )
         snackbar.value = "已尝试弹出悬浮确认条：需授予「显示在其他应用上层」权限"
+    }
+
+    // ---- zero-permission quick capture --------------------------------------
+
+    /**
+     * 「一句话速记」的试算：解析 + 分类，**不落库**。
+     *
+     * 结果写进 [MainUiState.quickTextPreview]，速记面板据此实时显示「理解成了多少钱 / 什么分类」。
+     * 输入为空时直接清空预览，避免面板上残留上一次的金额。
+     */
+    fun previewQuickText(input: String) {
+        val clean = input.trim()
+        if (clean.isEmpty()) {
+            quickTextPreview.value = null
+            return
+        }
+        val draft = naturalLanguageParser.parse(clean)
+        if (draft == null) {
+            quickTextPreview.value = QuickRecordPreview(
+                input = clean,
+                draft = null,
+                matchedCategoryId = null,
+                matchedCategoryName = null,
+                errorMessage = "没听懂这句话，试试「午饭 32 微信」"
+            )
+            return
+        }
+        val snapshot = uiState.value
+        val classification = classifier.classify(
+            draftToBill(draft, CaptureSource.QUICK_TEXT),
+            snapshot.categories,
+            snapshot.rules
+        )
+        quickTextPreview.value = QuickRecordPreview(
+            input = clean,
+            draft = draft,
+            matchedCategoryId = classification.categoryId,
+            matchedCategoryName = classification.categoryName,
+            errorMessage = null
+        )
+    }
+
+    /**
+     * 一句话速记的「确认」：解析 -> 自动分类 -> 自动匹配账户 -> 直接入库。
+     *
+     * 真正的零权限闭环：不需要通知读取、无障碍、短信，用户说一句就有一条账单。
+     * 成功后清空预览并回调 [onSuccess]（面板关闭由调用方决定）。
+     */
+    fun commitQuickText(input: String, onSuccess: () -> Unit = {}) {
+        val clean = input.trim()
+        if (clean.isEmpty()) {
+            snackbar.value = "先写点什么，比如「打车 18 支付宝」"
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = uiState.value
+            val draft = naturalLanguageParser.parse(clean)
+            if (draft == null) {
+                snackbar.value = "没听懂「$clean」，试试「咖啡 18 微信」"
+                return@launch
+            }
+            if (draft.amountCents <= 0L) {
+                snackbar.value = "没识别出金额，试试「咖啡 18」"
+                return@launch
+            }
+            val classification = classifier.classify(
+                draftToBill(draft, CaptureSource.QUICK_TEXT),
+                snapshot.categories,
+                snapshot.rules
+            )
+            val transaction = buildQuickTransaction(
+                draft = draft,
+                classification = classification,
+                category = snapshot.categoryById(classification.categoryId),
+                account = matchAccount(draft.accountHint, draft.channel),
+                source = CaptureSource.QUICK_TEXT,
+                ledgerId = snapshot.activeLedgerId
+            )
+            repository.insertTransaction(transaction)
+            quickTextPreview.value = null
+            snackbar.value = "已速记：${transaction.merchant} ¥${formatCents(transaction.amountCents)}"
+            onSuccess()
+        }
+    }
+
+    fun clearQuickTextPreview() {
+        quickTextPreview.value = null
+    }
+
+    /**
+     * 截图 / 相册图片 -> 本地离线 OCR -> 小票解析 -> 预填编辑器。
+     *
+     * 刻意**不直接入库**：OCR 难免有误差，把结果塞进 [MainUiState.pendingEditorDraft] 让用户
+     * 看一眼、改一个数字就能保存，才是「1 次点击记账」而不会记错账。
+     *
+     * @param context 用于提供 ML Kit 的 `InputImage.fromFilePath` 所需的 `ContentResolver`
+     * @param uri 用户从相册 / 分享面板选中的图片
+     */
+    fun recognizeReceiptImage(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            if (ocrProcessing.value) return@launch
+            ocrProcessing.value = true
+            val bill = runCatching {
+                val ocrText = receiptOcrRecognizer.recognizeFromUri(context, uri)
+                receiptTextParser.parse(ocrText)
+            }.getOrNull()
+            ocrProcessing.value = false
+            if (bill == null) {
+                snackbar.value = "没在图片里找到账单，换张清晰的收银小票截图试试"
+                return@launch
+            }
+            val snapshot = uiState.value
+            val classification = classifier.classify(bill, snapshot.categories, snapshot.rules)
+            val account = matchAccount(bill.accountName, bill.channel)
+            pendingEditorDraft.value = Transaction(
+                id = 0L,
+                amountCents = bill.amountCents.coerceAtLeast(0L),
+                type = bill.type,
+                categoryId = classification.categoryId,
+                categoryName = classification.categoryName,
+                categoryColorHex = snapshot.categoryById(classification.categoryId)?.colorHex
+                    ?: DEFAULT_CATEGORY_COLOR,
+                categoryIcon = snapshot.categoryById(classification.categoryId)?.iconName
+                    ?: DEFAULT_CATEGORY_ICON,
+                merchant = bill.merchant.trim().ifBlank { defaultMerchantLabel(bill.type) },
+                channel = bill.channel,
+                source = CaptureSource.OCR,
+                accountName = account?.name
+                    ?: bill.accountName.trim().takeIf { it.isNotEmpty() }
+                    ?: bill.channel.displayName,
+                cardLast4 = bill.cardLast4 ?: account?.cardLast4,
+                rawText = bill.rawText,
+                note = bill.note,
+                timestamp = bill.timestamp,
+                isConfirmed = true,
+                fingerprint = "",
+                ledgerId = snapshot.activeLedgerId,
+                accountId = account?.id,
+                toAccountId = null,
+                tags = emptyList(),
+                reimbursementStatus = ReimbursementStatus.NONE
+            )
+            snackbar.value =
+                "已识别：${bill.merchant} ¥${formatCents(bill.amountCents)}，确认后保存"
+        }
+    }
+
+    /**
+     * 处理 `yibi://record?...`（快捷指令 / 脚本 / 二维码）。
+     *
+     * 分类优先用链接里的 `category` 提示（按名字匹配当前分类表），匹配不上才回落到分类器；
+     * `autosave=1` 时直接入库，否则预填编辑器等一次确认。
+     */
+    fun handleDeepLink(uriString: String) {
+        val payload = runCatching { deepLinkParser.parseUriString(uriString) }.getOrNull()
+        if (payload == null) {
+            snackbar.value = "无法识别的快捷指令链接"
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = uiState.value
+            val draft = payload.draft
+            val classification = resolveCategoryByHint(payload.categoryNameHint, draft, snapshot)
+                ?: classifier.classify(
+                    draftToBill(draft, CaptureSource.DEEPLINK),
+                    snapshot.categories,
+                    snapshot.rules
+                )
+            val transaction = buildQuickTransaction(
+                draft = draft,
+                classification = classification,
+                category = snapshot.categoryById(classification.categoryId),
+                account = matchAccount(draft.accountHint, draft.channel),
+                source = CaptureSource.DEEPLINK,
+                ledgerId = snapshot.activeLedgerId
+            )
+            if (payload.autoSave) {
+                repository.insertTransaction(transaction)
+                pendingEditorDraft.value = null
+                snackbar.value = "已按快捷指令入账：${transaction.merchant} " +
+                    "¥${formatCents(transaction.amountCents)}"
+            } else {
+                pendingEditorDraft.value = transaction
+                snackbar.value = "已填充：${transaction.merchant} " +
+                    "¥${formatCents(transaction.amountCents)}，确认后保存"
+            }
+        }
+    }
+
+    /** 编辑器消费完预填账单后必须调用，否则下次打开会重复预填同一条。 */
+    fun consumePendingEditorDraft() {
+        pendingEditorDraft.value = null
+    }
+
+    // ---- quick capture helpers ---------------------------------------------
+
+    /**
+     * 把口语解析结果包成 [ParsedBill]，因为三级分类器只认这个类型。
+     *
+     * `accountName` 用账户提示兜底通道名，只是为了让分类器看到「花呗」「微信」这类关键词。
+     */
+    private fun draftToBill(
+        draft: NaturalLanguageBillParser.QuickDraft,
+        source: CaptureSource
+    ): ParsedBill = ParsedBill(
+        amountCents = draft.amountCents,
+        type = draft.type,
+        channel = draft.channel,
+        merchant = draft.merchant,
+        accountName = draft.accountHint?.trim()?.takeIf { it.isNotEmpty() }
+            ?: draft.channel.displayName,
+        rawText = draft.rawText.ifBlank { draft.merchant },
+        source = source,
+        timestamp = draft.timestamp,
+        note = draft.note
+    )
+
+    /** 单一的「草稿 -> 待入库账单」出口，保证三个入口的字段填充规则完全一致。 */
+    private fun buildQuickTransaction(
+        draft: NaturalLanguageBillParser.QuickDraft,
+        classification: ClassificationResult,
+        category: Category?,
+        account: Account?,
+        source: CaptureSource,
+        ledgerId: Long
+    ): Transaction = Transaction(
+        id = 0L,
+        amountCents = draft.amountCents.coerceAtLeast(0L),
+        type = draft.type,
+        categoryId = classification.categoryId,
+        categoryName = category?.name ?: classification.categoryName,
+        categoryColorHex = category?.colorHex ?: DEFAULT_CATEGORY_COLOR,
+        categoryIcon = category?.iconName ?: DEFAULT_CATEGORY_ICON,
+        merchant = draft.merchant.trim().ifBlank { defaultMerchantLabel(draft.type) },
+        channel = draft.channel,
+        source = source,
+        accountName = account?.name
+            ?: draft.accountHint?.trim()?.takeIf { it.isNotEmpty() }
+            ?: draft.channel.displayName,
+        cardLast4 = account?.cardLast4,
+        rawText = draft.rawText,
+        note = draft.note,
+        timestamp = draft.timestamp,
+        isConfirmed = true,
+        fingerprint = "",
+        ledgerId = if (ledgerId > 0L) ledgerId else DEFAULT_LEDGER_ID,
+        accountId = account?.id,
+        toAccountId = null,
+        tags = draft.tags,
+        reimbursementStatus = draft.reimbursementStatus
+    )
+
+    /**
+     * 账户自动匹配，优先级：账户名 > 类型关键词（花呗 / 白条 / 信用卡…）> 支付通道默认账户。
+     *
+     * 匹配不到就返回 `null`，账单只记通道名——宁可少一个 `accountId` 也不要错挂到别的卡上。
+     */
+    private fun matchAccount(hint: String?, channel: PaymentChannel): Account? {
+        val accounts = uiState.value.accounts
+        if (accounts.isEmpty()) return null
+        val cleanHint = hint?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanHint != null) {
+            accounts.firstOrNull { it.name.contains(cleanHint, ignoreCase = true) }
+                ?.let { return it }
+            accounts.firstOrNull {
+                it.name.isNotBlank() && cleanHint.contains(it.name, ignoreCase = true)
+            }?.let { return it }
+            accountTypeForHint(cleanHint)?.let { type ->
+                accounts.firstOrNull { it.type == type }?.let { return it }
+            }
+        }
+        val channelType = accountTypeForChannel(channel) ?: return null
+        return accounts.firstOrNull { it.type == channelType }
+    }
+
+    private fun accountTypeForHint(hint: String): AccountType? = when {
+        hint.contains("花呗") || hint.contains("白条") -> AccountType.HUABEI
+        hint.contains("信用卡") -> AccountType.CREDIT_CARD
+        hint.contains("储蓄卡") || hint.contains("银行卡") || hint.contains("借记卡") ->
+            AccountType.DEBIT_CARD
+        hint.contains("微信") -> AccountType.WECHAT
+        hint.contains("支付宝") || hint.contains("余额宝") || hint.contains("余额") ->
+            AccountType.ALIPAY
+        hint.contains("现金") -> AccountType.CASH
+        hint.contains("理财") || hint.contains("基金") -> AccountType.INVESTMENT
+        else -> null
+    }
+
+    private fun accountTypeForChannel(channel: PaymentChannel): AccountType? = when (channel) {
+        PaymentChannel.WECHAT -> AccountType.WECHAT
+        PaymentChannel.ALIPAY -> AccountType.ALIPAY
+        PaymentChannel.BANK_CARD, PaymentChannel.UNIONPAY -> AccountType.DEBIT_CARD
+        PaymentChannel.OTHER_APP, PaymentChannel.MANUAL -> null
+    }
+
+    /**
+     * 深链里的 `category` 提示：先按名字精确匹配（且类型一致），再退化到包含匹配。
+     *
+     * 返回 `null` 表示「提示没对上任何分类」，调用方回落到 [classifier]。
+     */
+    private fun resolveCategoryByHint(
+        categoryNameHint: String?,
+        draft: NaturalLanguageBillParser.QuickDraft,
+        snapshot: MainUiState
+    ): ClassificationResult? {
+        val hint = categoryNameHint?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val categories = snapshot.categories
+        val match = categories.firstOrNull {
+            it.type == draft.type && it.name.equals(hint, ignoreCase = true)
+        } ?: categories.firstOrNull { it.name.equals(hint, ignoreCase = true) }
+            ?: categories.firstOrNull {
+                it.type == draft.type && it.name.contains(hint, ignoreCase = true)
+            } ?: categories.firstOrNull { it.name.contains(hint, ignoreCase = true) }
+            ?: return null
+        return ClassificationResult(
+            categoryId = match.id,
+            categoryName = match.name,
+            ruleDescription = "快捷指令分类提示：「$hint」→ ${match.name}"
+        )
+    }
+
+    private fun defaultMerchantLabel(type: TransactionType): String = when (type) {
+        TransactionType.EXPENSE -> "支出"
+        TransactionType.INCOME -> "收入"
+        TransactionType.TRANSFER -> "账户转账"
     }
 
     // ---- import / export ---------------------------------------------------

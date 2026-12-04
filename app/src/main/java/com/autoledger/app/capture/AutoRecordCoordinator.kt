@@ -232,6 +232,9 @@ class AutoRecordCoordinator(
             // 不经过本协调器的自动捕获判定；返回 true 只为保持 when 穷尽，语义等同 MANUAL。
             CaptureSource.CSV_IMPORT -> true
             CaptureSource.RECURRING -> true
+            CaptureSource.OCR -> true
+            CaptureSource.QUICK_TEXT -> true
+            CaptureSource.DEEPLINK -> true
             CaptureSource.NOTIFICATION -> {
                 val pkg = event.packageName
                 when {
