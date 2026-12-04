@@ -69,8 +69,9 @@ private sealed interface IncomingAction {
  *
  * Edge-to-edge Compose shell with five bottom tabs (明细 / 资产 / 统计 / 规则 / 设置) and three
  * zero-permission entry points:
- *  1. Share payment screenshot (`ACTION_SEND` `image/*`) or system Photo Picker -> offline OCR.
- *  2. Quick Settings Tile (`QuickRecordTileService`) & in-app button -> natural-language quick entry.
+ *  1. Share payment screenshot (`ACTION_SEND` with an image MIME type) or the system Photo
+ *     Picker -> offline OCR.
+ *  2. Quick Settings Tile (`QuickRecordTileService`) and in-app button -> natural-language quick entry.
  *  3. DeepLink (`yibi://record?...` / `yibi://add?...`) -> automated recording or 1-tap confirm.
  */
 class MainActivity : ComponentActivity() {
