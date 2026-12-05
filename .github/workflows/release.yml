@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.3.0)'
+        description: 'Release tag (e.g. v1.4.0)'
         required: true
-        default: 'v1.3.0'
+        default: 'v1.4.0'
 
 permissions:
   contents: write
@@ -20,16 +20,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '17'
           distribution: 'temurin'
+          problem-matcher: true
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
 
@@ -58,20 +59,28 @@ jobs:
           cat > /tmp/release-notes.md << 'EOF'
           ## 一笔 YiBi RELEASE_TAG_PLACEHOLDER
 
-          ### 🎨 全新品牌自适应图标
+          > 版本：**RELEASE_TAG_PLACEHOLDER** ｜ 产物：`YiBi-RELEASE_TAG_PLACEHOLDER.apk`（Debug 签名，下载后直接安装）
+
+          ### 📦 本次发布
+          - 发布流水线幂等化：同一 tag 重复触发不再失败，改为覆盖资产并刷新说明
+          - GitHub Actions 依赖升级：`checkout@v7` / `setup-java@v6` / `setup-gradle@v6` / `upload-artifact@v7`（Node 24 运行时，消除 Node 20 弃用告警）
+
+          ### 🎨 自 v1.2.0 起的累计更新
+
+          #### 全新品牌自适应图标
           - 玉青渐变底板 + 书法「一」字笔锋 + 香槟金印章点
           - Android 13+ 单色主题图标（monochrome icon）支持
 
-          ### 📐 全新设计系统
+          #### 全新设计系统
           - 「宣纸玉青（浅色）/ 曜石翠墨（深色）」双主题色彩体系
           - 全应用等宽数字排版（tnum），金额对齐整齐美观
           - 20dp 细腻微描边卡片体系，视觉层次更清晰
 
-          ### 📊 升级版数据可视化
+          #### 升级版数据可视化
           - Canvas 环形分类图：圆角端帽 + 扇区间隙，精致细腻
           - 渐变趋势柱状图，数据展示更直观
 
-          ### 🏠 5 大主界面全面视觉重塑
+          #### 5 大主界面全面视觉重塑
           - **明细页**：玉青主卡设计，收支一览无余
           - **资产页**：曜石净资产卡，财富全景掌握
           - **统计页**：仪表盘式数据面板
@@ -80,7 +89,7 @@ jobs:
           - 速记/编辑弹窗全面视觉升级
 
           ---
-          **下载地址**：见下方 Assets 中的 YiBi-RELEASE_TAG_PLACEHOLDER.apk
+          **下载地址**：见下方 Assets 中的 `YiBi-RELEASE_TAG_PLACEHOLDER.apk`
           EOF
           sed -i "s/RELEASE_TAG_PLACEHOLDER/${RELEASE_TAG}/g" /tmp/release-notes.md
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
