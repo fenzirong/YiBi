@@ -1,0 +1,70 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "YiBi-${GITHUB_REF_NAME}.apk"
+          ls -lh "YiBi-${GITHUB_REF_NAME}.apk"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "YiBi-${GITHUB_REF_NAME}.apk" \
+            --title "一笔 YiBi ${GITHUB_REF_NAME} — 东方极简美学图标与全套 UI 重塑" \
+            --notes "## 一笔 YiBi ${GITHUB_REF_NAME}
+
+### 🎨 全新品牌自适应图标
+- 玉青渐变底板 + 书法「一」字笔锋 + 香槟金印章点
+- Android 13+ 单色主题图标（monochrome icon）支持
+
+### 📐 全新设计系统
+- 「宣纸玉青（浅色）/ 曜石翠墨（深色）」双主题色彩体系
+- 全应用等宽数字排版（tnum），金额对齐整齐美观
+- 20dp 细腻微描边卡片体系，视觉层次更清晰
+
+### 📊 升级版数据可视化
+- Canvas 环形分类图：圆角端帽 + 扇区间隙，精致细腻
+- 渐变趋势柱状图，数据展示更直观
+
+### 🏠 5 大主界面全面视觉重塑
+- **明细页**：玉青主卡设计，收支一览无余
+- **资产页**：曜石净资产卡，财富全景掌握
+- **统计页**：仪表盘式数据面板
+- **规则页**：分段式布局，清晰易用
+- **设置页**：零权限中心，极简纯粹
+- 速记/编辑弹窗全面视觉升级
+
+---
+**下载地址**：见下方 Assets 中的 \`YiBi-${GITHUB_REF_NAME}.apk\`
+"
