@@ -1,11 +1,13 @@
 package com.autoledger.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +33,6 @@ import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -48,10 +49,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.autoledger.app.model.Account
 import com.autoledger.app.model.Category
 import com.autoledger.app.model.CategoryBudget
@@ -64,7 +68,6 @@ import com.autoledger.app.model.TransactionType
 import com.autoledger.app.ui.MainUiState
 import com.autoledger.app.ui.components.CategoryAvatar
 import com.autoledger.app.ui.components.EmptyState
-import com.autoledger.app.ui.components.SectionCard
 import com.autoledger.app.ui.components.SegmentedChoice
 import com.autoledger.app.ui.components.SelectableChip
 import com.autoledger.app.ui.components.categoryIconFor
@@ -90,6 +93,73 @@ private val CATEGORY_COLORS = listOf(
 private const val TAB_RULES = 0
 private const val TAB_RECURRING = 1
 private const val TAB_CATEGORY_BUDGET = 2
+
+// ---------------------------------------------------------------------------
+// Editorial scaffolding
+// ---------------------------------------------------------------------------
+
+/** Tabular figures so amounts, dates and priorities line up column-perfect. */
+private fun TextStyle.tnum(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+@Composable
+private fun rulesHairline(): Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+
+/** Unified 20.dp list card: rice-paper surface, 1.dp hairline, single elevation step. */
+@Composable
+private fun RulesCard(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, rulesHairline()),
+        shadowElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (trailing != null) {
+                    trailing()
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun RulesEyebrow(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------
 
 /**
  * 规则 tab: automatic classification rules, recurring fixed bills and category / budget management,
@@ -127,36 +197,21 @@ fun RulesScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 108.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column {
-                Text(
-                    text = "规则",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "自动归类 · 周期账单 · 分类预算，一处配置全局生效",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(14.dp))
-                SegmentedChoice(
-                    options = listOf("自动分类规则", "周期固定记账", "分类与预算"),
-                    selectedIndex = selectedTab,
-                    onSelect = { selectedTab = it },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            RulesHeader()
+        }
+
+        item {
+            RulesTabBar(selectedIndex = selectedTab, onSelect = { selectedTab = it })
         }
 
         when (selectedTab) {
             TAB_RULES -> item {
-                SectionCard(
-                    title = "自动分类规则",
+                RulesCard(
+                    title = "自动分类",
                     subtitle = "共 ${state.rules.size} 条规则，已启用 ${state.rules.count { it.enabled }} 条",
                     trailing = {
                         AddPill(label = "新增规则", onClick = { showRuleDialog = true })
@@ -179,7 +234,7 @@ fun RulesScreen(
                                 onDelete = { onDeleteRule(rule.id) }
                             )
                             if (index != state.rules.lastIndex) {
-                                Divider()
+                                RulesDivider()
                             }
                         }
                     }
@@ -187,8 +242,8 @@ fun RulesScreen(
             }
 
             TAB_RECURRING -> item {
-                SectionCard(
-                    title = "周期固定记账",
+                RulesCard(
+                    title = "周期账单",
                     subtitle = if (state.recurringTemplates.isEmpty()) {
                         "房租、话费、订阅这类固定支出可以自动记账"
                     } else {
@@ -221,7 +276,7 @@ fun RulesScreen(
                                 onDelete = { onDeleteRecurring(template.id) }
                             )
                             if (index != templates.lastIndex) {
-                                Divider()
+                                RulesDivider()
                             }
                         }
                     }
@@ -230,7 +285,7 @@ fun RulesScreen(
 
             TAB_CATEGORY_BUDGET -> {
                 item {
-                    SectionCard(
+                    RulesCard(
                         title = "分类管理",
                         subtitle = "支出 ${state.expenseCategories.size} 个 · " +
                             "收入 ${state.incomeCategories.size} 个",
@@ -247,7 +302,14 @@ fun RulesScreen(
                             categories = state.expenseCategories,
                             tint = MaterialTheme.colorScheme.error
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(16.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(rulesHairline())
+                        )
+                        Spacer(Modifier.height(16.dp))
                         CategoryGroup(
                             title = "收入分类",
                             categories = state.incomeCategories,
@@ -257,7 +319,7 @@ fun RulesScreen(
                 }
 
                 item {
-                    SectionCard(
+                    RulesCard(
                         title = "分类预算",
                         subtitle = if (state.categoryBudgets.isEmpty()) {
                             "为高频分类设置月度上限"
@@ -296,7 +358,7 @@ fun RulesScreen(
                                     }
                                 )
                                 if (index != state.categoryBudgets.lastIndex) {
-                                    Divider()
+                                    RulesDivider()
                                 }
                             }
                         }
@@ -363,6 +425,86 @@ fun RulesScreen(
 }
 
 // ---------------------------------------------------------------------------
+// Header + tab bar
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun RulesHeader() {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(13.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+            )
+            Spacer(Modifier.width(8.dp))
+            RulesEyebrow(text = "一笔 · 规则中枢")
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "规则",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = "自动归类 · 周期账单 · 分类预算，一处配置全局生效",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** Clean 3-segment pill tab bar on a quiet track. */
+@Composable
+private fun RulesTabBar(selectedIndex: Int, onSelect: (Int) -> Unit) {
+    val labels = listOf("自动分类", "周期账单", "分类预算")
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, rulesHairline())
+    ) {
+        Row(modifier = Modifier.padding(3.dp)) {
+            labels.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) },
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                    border = if (selected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f))
+                    } else {
+                        null
+                    },
+                    shadowElevation = if (selected) 1.dp else 0.dp
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Shared little pieces
 // ---------------------------------------------------------------------------
 
@@ -374,7 +516,8 @@ private fun AddPill(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = tint.copy(alpha = 0.12f),
+        color = tint.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f)),
         modifier = Modifier.clickable { onClick() }
     ) {
         Row(
@@ -385,7 +528,7 @@ private fun AddPill(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
             Spacer(Modifier.width(4.dp))
             Text(
@@ -398,14 +541,92 @@ private fun AddPill(
     }
 }
 
+/** Hairline divider between two rows of the same list card. */
 @Composable
-private fun Divider() {
+private fun RulesDivider() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(vertical = 2.dp)
             .height(1.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            .background(rulesHairline())
     )
+}
+
+/** Small tinted badge used by match type / frequency / next run date. */
+@Composable
+private fun RulesBadge(text: String, tint: Color, monospacedDigits: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(5.dp),
+        color = tint.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.30f))
+    ) {
+        Text(
+            text = text,
+            style = if (monospacedDigits) {
+                MaterialTheme.typography.labelSmall.tnum()
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
+            fontWeight = FontWeight.Medium,
+            color = tint,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/** Crisp action button used for "立即记一笔" and friends. */
+@Composable
+private fun ActionPill(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.primary
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = tint.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.30f)),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = tint
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeleteButton(contentDescription: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.DeleteOutline,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -422,7 +643,7 @@ private fun RuleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp),
+            .padding(vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -430,64 +651,47 @@ private fun RuleRow(
                 Text(
                     text = rule.keyword,
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 Spacer(Modifier.width(8.dp))
                 MatchTypeBadge(rule.matchType)
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "→",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                ) {
-                    Text(
-                        text = categoryName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                val channelLabel = rule.channelFilter?.displayName
-                if (channelLabel != null) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "仅 $channelLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "优先级 ${rule.priority}",
+                    text = "归类至",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(Modifier.width(5.dp))
+                RulesBadge(
+                    text = categoryName,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                val channelLabel = rule.channelFilter?.displayName
+                if (channelLabel != null) {
+                    Spacer(Modifier.width(6.dp))
+                    RulesBadge(
+                        text = "仅 $channelLabel",
+                        tint = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "优先级 " + rule.priority,
+                    style = MaterialTheme.typography.labelSmall.tnum(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
             }
         }
+        Spacer(Modifier.width(8.dp))
         Switch(checked = rule.enabled, onCheckedChange = { onToggle() })
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clickable { onDelete() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = "删除规则",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
-        }
+        DeleteButton(contentDescription = "删除规则", onClick = onDelete)
     }
 }
 
@@ -511,14 +715,7 @@ private fun MatchTypeBadge(matchType: RuleMatchType) {
             tint = MaterialTheme.colorScheme.primary
         }
     }
-    Surface(shape = RoundedCornerShape(5.dp), color = tint.copy(alpha = 0.14f)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-        )
-    }
+    RulesBadge(text = label, tint = tint)
 }
 
 // ---------------------------------------------------------------------------
@@ -535,39 +732,31 @@ private fun RecurringRow(
     onDelete: () -> Unit
 ) {
     val amountColor = if (template.type == TransactionType.INCOME) IncomeGreen else ExpenseRed
-    Column(modifier = Modifier.padding(vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier = Modifier.padding(vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = template.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(7.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = template.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.width(8.dp))
                     FrequencyBadge(template.frequency, template.dayOfPeriod)
+                    Spacer(Modifier.width(6.dp))
+                    NextRunBadge(epochDay = template.nextRunEpochDay)
                 }
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(7.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "下次 ${formatEpochDay(template.nextRunEpochDay)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = categoryName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (!accountName.isNullOrBlank()) {
                         Spacer(Modifier.width(6.dp))
@@ -580,13 +769,24 @@ private fun RecurringRow(
                         )
                     }
                 }
+                if (template.note.isNotBlank()) {
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        text = template.note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+            Spacer(Modifier.width(10.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = (if (template.type == TransactionType.INCOME) "+¥" else "-¥") +
                         formatCents(template.amountCents),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyLarge.tnum(),
+                    fontWeight = FontWeight.Bold,
                     color = amountColor
                 )
                 Text(
@@ -594,48 +794,21 @@ private fun RecurringRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(Modifier.height(4.dp))
+                Switch(checked = template.enabled, onCheckedChange = { onToggle() })
             }
-            Spacer(Modifier.width(6.dp))
-            Switch(checked = template.enabled, onCheckedChange = { onToggle() })
         }
 
-        if (template.note.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = template.note,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(onClick = onRunNow) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text("立即记一笔", style = MaterialTheme.typography.labelMedium)
-            }
+            ActionPill(
+                label = "立即记一笔",
+                icon = Icons.Rounded.PlayArrow,
+                onClick = onRunNow
+            )
             Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clickable { onDelete() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "删除周期账单",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            DeleteButton(contentDescription = "删除周期账单", onClick = onDelete)
         }
     }
 }
@@ -648,17 +821,22 @@ private fun FrequencyBadge(frequency: RecurrenceFrequency, dayOfPeriod: Int) {
         RecurrenceFrequency.MONTHLY -> "每月 $dayOfPeriod 日"
         RecurrenceFrequency.YEARLY -> "每年 $dayOfPeriod 日"
     }
-    Surface(
-        shape = RoundedCornerShape(5.dp),
-        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-        )
-    }
+    RulesBadge(text = label, tint = MaterialTheme.colorScheme.tertiary, monospacedDigits = true)
+}
+
+/** `下次 1月5日 · 还有 3 天` — jade when upcoming, amber once overdue. */
+@Composable
+private fun NextRunBadge(epochDay: Long) {
+    val days = runCatching {
+        ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.ofEpochDay(epochDay))
+    }.getOrNull()
+    val overdue = days != null && days < 0L
+    val tint = if (overdue) WarmAccent else MaterialTheme.colorScheme.primary
+    RulesBadge(
+        text = "下次 " + formatEpochDay(epochDay),
+        tint = tint,
+        monospacedDigits = true
+    )
 }
 
 /** `20455` -> `1月5日 · 还有 3 天`. */
@@ -696,7 +874,7 @@ private fun RulesBudgetRow(budget: CategoryBudget, state: MainUiState, onClick: 
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(vertical = 10.dp),
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CategoryAvatar(
@@ -706,15 +884,22 @@ private fun RulesBudgetRow(budget: CategoryBudget, state: MainUiState, onClick: 
         )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = category?.name ?: "未分类",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = category?.name ?: "未分类",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (warn) {
+                    Spacer(Modifier.width(6.dp))
+                    RulesBadge(text = "接近上限", tint = accent)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -731,18 +916,18 @@ private fun RulesBudgetRow(budget: CategoryBudget, state: MainUiState, onClick: 
                         .background(accent)
                 )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
-                text = "¥${formatCentsGrouped(spent)} / ¥${formatCentsGrouped(limit)}" +
-                    if (warn) " · 接近上限" else "",
-                style = MaterialTheme.typography.labelSmall,
+                text = "¥${formatCentsGrouped(spent)} / ¥${formatCentsGrouped(limit)}",
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = if (warn) accent else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
             text = "修改",
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary
         )
     }
@@ -783,11 +968,11 @@ private fun CategoryGroup(title: String, categories: List<Category>, tint: Color
         Spacer(Modifier.width(6.dp))
         Text(
             text = "${categories.size}",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.tnum(),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-    Spacer(Modifier.height(8.dp))
+    Spacer(Modifier.height(10.dp))
     if (categories.isEmpty()) {
         Text(
             text = "暂无分类",
@@ -819,7 +1004,8 @@ private fun CategoryTile(category: Category, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = tint.copy(alpha = 0.10f)
+        color = tint.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.22f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -862,7 +1048,7 @@ private fun RuleEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         title = { Text("新增分类规则", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -981,10 +1167,14 @@ private fun CategoryPickChip(
         modifier = modifier.clickable { onClick() },
         shape = RoundedCornerShape(10.dp),
         color = if (selected) {
-            tint.copy(alpha = 0.18f)
+            tint.copy(alpha = 0.14f)
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        }
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (selected) tint.copy(alpha = 0.42f) else rulesHairline()
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -1025,7 +1215,7 @@ private fun CategoryEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         title = { Text("新增分类", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1152,7 +1342,7 @@ private fun RecurringEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         title = { Text("新增周期账单", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(
@@ -1335,7 +1525,7 @@ private fun RulesBudgetDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         title = { Text("设置分类预算", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {

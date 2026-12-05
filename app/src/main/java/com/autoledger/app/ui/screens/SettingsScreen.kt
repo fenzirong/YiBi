@@ -7,11 +7,13 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -62,11 +63,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,7 +87,6 @@ import com.autoledger.app.model.ParseSimulationResult
 import com.autoledger.app.model.RawPaymentEvent
 import com.autoledger.app.ui.MainUiState
 import com.autoledger.app.ui.components.DetailRow
-import com.autoledger.app.ui.components.SectionCard
 import com.autoledger.app.ui.components.SelectableChip
 import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.theme.ExpenseRed
@@ -108,6 +111,61 @@ private val JSON_MIME_TYPES = arrayOf(
     "text/plain",
     "application/octet-stream"
 )
+
+// ---------------------------------------------------------------------------
+// Editorial scaffolding
+// ---------------------------------------------------------------------------
+
+/** Tabular figures: every numeral on this screen is a ledger figure and must line up. */
+private fun TextStyle.tnum(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/** 1.dp hairline used instead of shadows to separate content. */
+@Composable
+private fun settingsHairline(): Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+
+/** The screen's only container shape: crisp 20.dp rice-paper card with a 1.dp hairline. */
+@Composable
+private fun SettingsCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, settingsHairline()),
+        shadowElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (trailing != null) {
+                    trailing()
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            content()
+        }
+    }
+}
 
 /**
  * 设置 tab: brand header, permission centre (incl. the floating confirm overlay), capture
@@ -223,7 +281,7 @@ fun SettingsScreen(
         }
 
         item {
-            SectionCard(
+            SettingsCard(
                 title = "权限状态中心",
                 subtitle = "五项权限全部就绪后，自动记账才会稳定运行"
             ) {
@@ -323,7 +381,7 @@ fun SettingsScreen(
         }
 
         item {
-            SectionCard(title = "渠道开关", subtitle = "关掉的渠道不会写入任何账单") {
+            SettingsCard(title = "渠道开关", subtitle = "关掉的渠道不会写入任何账单") {
                 ToggleRow(
                     title = "总开关",
                     subtitle = "关闭后所有渠道停止自动记账",
@@ -422,7 +480,7 @@ fun SettingsScreen(
 
         item {
             Text(
-                text = "一笔 · 所有账单仅保存在本机数据库，不上传任何服务器",
+                text = "一笔一划 · 纯本地零广告自动记账 · 所有账单仅保存在本机数据库",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -437,69 +495,63 @@ fun SettingsScreen(
 
 @Composable
 private fun BrandHeader(transactionCount: Int) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box(
-            modifier = Modifier.background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primary,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)
-                    )
-                )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(listOf(Color(0xFF0F6B60), Color(0xFF0A4A42)))
             )
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .background(Color.White.copy(alpha = 0.16f), CircleShape),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .background(
-                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
-                            CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
+                Text(
+                    text = "一笔",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "「一笔」",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "一笔一划 · 纯本地零广告自动记账",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.86f)
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.White.copy(alpha = 0.18f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Layers,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "一笔",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "一笔一划 · 全渠道自动记账",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "$transactionCount",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Text(
-                        text = "笔已记录",
+                        text = "v1.2.0",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "$transactionCount 笔已记录",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
             }
         }
     }
@@ -531,7 +583,7 @@ private fun ZeroPermissionCard(
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
 
-    SectionCard(
+    SettingsCard(
         title = "零权限快捷记账中心",
         subtitle = "一个敏感权限都不给，也能把账记上 —— 三条离线入口随时可用"
     ) {
@@ -732,7 +784,7 @@ private fun FloatingConfirmCard(
     onRequestPermission: () -> Unit,
     onPreview: () -> Unit
 ) {
-    SectionCard(
+    SettingsCard(
         title = "悬浮记账确认窗",
         subtitle = if (overlayGranted) {
             "权限已就绪，识别到支付时可在任意界面一键确认"
@@ -922,7 +974,7 @@ private fun DedupAndBudgetCard(
         mutableStateOf(formatCents(settings.monthlyBudgetCents))
     }
 
-    SectionCard(
+    SettingsCard(
         title = "去重与预算",
         subtitle = "同一笔支付在窗口内只入账一次"
     ) {
@@ -1010,7 +1062,7 @@ private fun SimulatorCard(
         else -> null
     }
 
-    SectionCard(
+    SettingsCard(
         title = "通知 / 短信模拟器",
         subtitle = "不装微信也能验证完整解析链路"
     ) {
@@ -1082,7 +1134,7 @@ private fun SimulationResultCard(result: ParseSimulationResult, onClear: () -> U
     val tint = if (matched) IncomeGreen else ExpenseRed
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = tint.copy(alpha = 0.08f),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1166,7 +1218,7 @@ private fun DataTransferCard(
 ) {
     val context = LocalContext.current
 
-    SectionCard(
+    SettingsCard(
         title = "数据导入与备份恢复",
         subtitle = "当前共 $transactionCount 笔账单 · 全部离线处理"
     ) {

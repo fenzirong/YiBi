@@ -3,6 +3,7 @@ package com.autoledger.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,8 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -223,6 +229,16 @@ fun formatPercent(value: Float): String =
 fun colorFromHex(colorHex: Long): Color = Color(colorHex)
 
 // ---------------------------------------------------------------------------
+// Editorial surface geometry
+// ---------------------------------------------------------------------------
+
+/** Corner radius shared by every card so the grid feels printed rather than assembled. */
+private val CardShape = RoundedCornerShape(22.dp)
+
+/** Fully rounded "seal" capsule used by channel badges and filter chips. */
+private val PillShape = RoundedCornerShape(percent = 50)
+
+// ---------------------------------------------------------------------------
 // Small building blocks
 // ---------------------------------------------------------------------------
 
@@ -237,10 +253,11 @@ fun SectionCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = CardShape,
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
-        shadowElevation = 1.dp
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -256,7 +273,7 @@ fun SectionCard(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier.padding(top = 3.dp)
                         )
                     }
                 }
@@ -306,26 +323,40 @@ fun StatTile(
     }
 }
 
-/** Tiny brand-tinted pill: `微信` with the green badge. */
+/**
+ * Tiny brand-tinted badge: `微信` with the green dot. Geometry is a true capsule with a hairline
+ * brand border so the badge reads as a small stamp on warm paper rather than a solid sticker.
+ */
 @Composable
 fun ChannelPill(channel: PaymentChannel, modifier: Modifier = Modifier) {
     val tint = channelBadgeColor(channel)
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = tint.copy(alpha = 0.12f)
+        shape = PillShape,
+        color = tint.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.26f))
     ) {
-        Text(
-            text = channel.displayName,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .background(tint, CircleShape)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = channel.displayName,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 
-/** Coloured circle holding the category glyph. */
+/** Soft tinted halo holding the category glyph — a wash of ink, not a solid sticker. */
 @Composable
 fun CategoryAvatar(
     iconName: String,
@@ -337,14 +368,23 @@ fun CategoryAvatar(
     Box(
         modifier = modifier
             .size(size)
-            .background(tint.copy(alpha = 0.14f), CircleShape),
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        tint.copy(alpha = 0.22f),
+                        tint.copy(alpha = 0.07f)
+                    )
+                ),
+                shape = CircleShape
+            )
+            .border(width = 1.dp, color = tint.copy(alpha = 0.20f), shape = CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = categoryIconFor(iconName),
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(size * 0.52f)
+            modifier = Modifier.size(size * 0.5f)
         )
     }
 }
@@ -359,8 +399,9 @@ fun SegmentedChoice(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        shape = RoundedCornerShape(15.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
     ) {
         Row(modifier = Modifier.padding(4.dp)) {
             options.forEachIndexed { index, label ->
@@ -371,7 +412,12 @@ fun SegmentedChoice(
                         .clickable { onSelect(index) },
                     shape = RoundedCornerShape(11.dp),
                     color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                    shadowElevation = if (selected) 1.dp else 0.dp
+                    shadowElevation = if (selected) 1.dp else 0.dp,
+                    border = if (selected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    } else {
+                        null
+                    }
                 ) {
                     Box(
                         modifier = Modifier.padding(vertical = 8.dp),
@@ -394,7 +440,10 @@ fun SegmentedChoice(
     }
 }
 
-/** Friendly zero-state with an optional primary action. */
+/**
+ * Friendly zero-state, restyled as a serene editorial card: a hairline frame, a jade wash seal
+ * and generous breathing room instead of a bare column floating on the page background.
+ */
 @Composable
 fun EmptyState(
     icon: ImageVector,
@@ -404,54 +453,76 @@ fun EmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 36.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), CircleShape),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 34.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(30.dp)
-            )
-        }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.height(18.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                modifier = Modifier.clickable { onAction() }
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(29.dp)
                 )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(18.dp))
+                Surface(
+                    shape = PillShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                    ),
+                    modifier = Modifier.clickable { onAction() }
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp)
+                    )
+                }
             }
         }
     }
@@ -506,8 +577,9 @@ fun LegendRow(
 // ---------------------------------------------------------------------------
 
 /**
- * Donut chart drawn on a raw [Canvas]: one arc per category with a small gap, a faint track behind
- * the ring, and the period total text-centred inside the hole.
+ * Donut chart drawn on a raw [Canvas]: a refined 22.dp ring with rounded caps and a two-degree
+ * gap between slices, a faint track behind it, and the period total set in tabular figures so the
+ * digits stay locked in place while the ring animates.
  */
 @Composable
 fun DonutChart(
@@ -516,11 +588,14 @@ fun DonutChart(
     modifier: Modifier = Modifier,
     centerLabel: String = "合计"
 ) {
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    val ringThickness = 22.dp
+
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = size.minDimension * 0.19f
-            val diameter = size.minDimension - strokeWidth
+            // Fixed editorial ring weight, clamped so a tiny canvas never collapses the hole.
+            val strokeWidth = minOf(ringThickness.toPx(), size.minDimension * 0.26f)
+            val diameter = (size.minDimension - strokeWidth).coerceAtLeast(1f)
             val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
             val arcSize = Size(diameter, diameter)
 
@@ -531,7 +606,7 @@ fun DonutChart(
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
 
             if (totalCents > 0L && stats.isNotEmpty()) {
@@ -561,7 +636,7 @@ fun DonutChart(
                             useCenter = false,
                             topLeft = topLeft,
                             size = arcSize,
-                            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                         )
                     }
                     startAngle += sweep
@@ -575,10 +650,10 @@ fun DonutChart(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 text = "¥" + formatCents(totalCents),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
@@ -588,8 +663,9 @@ fun DonutChart(
 }
 
 /**
- * Rounded-bar trend chart drawn on a [Canvas]. Expenses render red, income green. Labels are
- * thinned out by a stride once there are more buckets than fit comfortably.
+ * Trend chart drawn on a [Canvas]. Expenses render red, income green. Bars carry a vertical
+ * gradient and rounded top corners, faint dashed gridlines give the plot a ledger-paper rhythm,
+ * and labels are thinned out by a stride once there are more buckets than fit comfortably.
  */
 @Composable
 fun TrendBarChart(
@@ -598,14 +674,14 @@ fun TrendBarChart(
     modifier: Modifier = Modifier
 ) {
     val barColor = if (showExpense) ExpenseRed else IncomeGreen
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     Canvas(modifier = modifier) {
         if (points.isEmpty()) return@Canvas
 
         val labelBand = 17.dp.toPx()
-        val topPadding = 6.dp.toPx()
+        val topPadding = 8.dp.toPx()
         val chartHeight = (size.height - labelBand - topPadding).coerceAtLeast(1f)
         val baseline = topPadding + chartHeight
 
@@ -613,8 +689,24 @@ fun TrendBarChart(
         val maxValue = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
 
         val slot = size.width / points.size
-        val barWidth = (slot * 0.46f).coerceAtMost(26.dp.toPx()).coerceAtLeast(2.dp.toPx())
-        val radius = CornerRadius(barWidth / 2f)
+        val barWidth = (slot * 0.48f).coerceAtMost(26.dp.toPx()).coerceAtLeast(2.dp.toPx())
+        val topCorner = CornerRadius(minOf(barWidth / 2f, 5.dp.toPx()))
+
+        // Subtle dashed gridlines: three bands plus a solid hairline baseline.
+        val dashEffect = PathEffect.dashPathEffect(
+            intervals = floatArrayOf(3.dp.toPx(), 5.dp.toPx()),
+            phase = 0f
+        )
+        listOf(0.25f, 0.5f, 0.75f).forEach { fraction ->
+            val y = baseline - chartHeight * fraction
+            drawLine(
+                color = gridColor.copy(alpha = 0.55f),
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = dashEffect
+            )
+        }
 
         val labelStride = if (points.size <= 8) 1 else ceil(points.size / 7f).toInt().coerceAtLeast(1)
         val textPaint = android.graphics.Paint().apply {
@@ -634,18 +726,29 @@ fun TrendBarChart(
                 0f
             }
 
-            drawRoundRect(
-                color = trackColor,
-                topLeft = Offset(left, topPadding),
-                size = Size(barWidth, chartHeight),
-                cornerRadius = radius
-            )
             if (barHeight > 0f) {
-                drawRoundRect(
-                    color = barColor,
-                    topLeft = Offset(left, baseline - barHeight),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = radius
+                val top = baseline - barHeight
+                val barPath = Path().apply {
+                    addRoundRect(
+                        RoundRect(
+                            rect = Rect(left, top, left + barWidth, baseline),
+                            topLeft = topCorner,
+                            topRight = topCorner,
+                            bottomRight = CornerRadius.Zero,
+                            bottomLeft = CornerRadius.Zero
+                        )
+                    )
+                }
+                drawPath(
+                    path = barPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            barColor.copy(alpha = 0.95f),
+                            barColor.copy(alpha = 0.42f)
+                        ),
+                        startY = top,
+                        endY = baseline
+                    )
                 )
             }
 
@@ -660,7 +763,7 @@ fun TrendBarChart(
         }
 
         drawLine(
-            color = labelColor.copy(alpha = 0.18f),
+            color = gridColor.copy(alpha = 0.85f),
             start = Offset(0f, baseline),
             end = Offset(size.width, baseline),
             strokeWidth = 1.dp.toPx()
@@ -672,17 +775,24 @@ fun TrendBarChart(
 @Composable
 fun ShareBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
     val safe = normalizeFraction(fraction)
+    val barHeight = 6.dp
+    val shape = RoundedCornerShape(3.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(7.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
+            .height(barHeight)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f), shape)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(safe.coerceAtLeast(if (safe > 0f) 0.02f else 0f))
-                .height(7.dp)
-                .background(color, RoundedCornerShape(4.dp))
+                .height(barHeight)
+                .background(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(color.copy(alpha = 0.72f), color)
+                    ),
+                    shape = shape
+                )
         )
     }
 }
@@ -720,7 +830,7 @@ fun DetailRow(
     }
 }
 
-/** Borderless pill button used by chip rows and selectors. */
+/** Borderless capsule chip with a crisp hairline border, used by chip rows and selectors. */
 @Composable
 fun SelectableChip(
     text: String,
@@ -731,10 +841,10 @@ fun SelectableChip(
 ) {
     Surface(
         modifier = modifier.clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+        shape = PillShape,
+        color = if (selected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
         border = if (selected) {
-            BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+            BorderStroke(1.dp, accent.copy(alpha = 0.55f))
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         }
@@ -744,7 +854,7 @@ fun SelectableChip(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp)
         )
     }
 }

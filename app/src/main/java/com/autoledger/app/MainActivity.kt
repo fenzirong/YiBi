@@ -10,8 +10,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
@@ -20,10 +29,13 @@ import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -36,8 +48,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.autoledger.app.capture.SampleNotifications
@@ -228,109 +243,181 @@ private fun AutoLedgerRoot(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        icon = {
-                            Icon(imageVector = tab.icon, contentDescription = tab.label)
-                        },
-                        label = { Text(tab.label) }
-                    )
+            // Editorial chrome: one hairline rule over a paper-flat bar, with a jade seal
+            // indicator sitting behind the active tab.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
+                )
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tonalElevation = 0.dp
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        val selected = selectedTab == index
+                        // Smooth tab transition: the glyph grows and inks in as the seal slides up.
+                        val emphasis by animateFloatAsState(
+                            targetValue = if (selected) 1f else 0f,
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                easing = FastOutSlowInEasing
+                            ),
+                            label = "tabEmphasis"
+                        )
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { selectedTab = index },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.graphicsLayer {
+                                        val scale = 0.92f + 0.08f * emphasis
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = 0.70f + 0.30f * emphasis
+                                    }
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Medium
+                                    }
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
                 }
             }
         },
         floatingActionButton = {
             if (currentTab == MainTab.BILLS) {
+                // Sleek squircle: 18.dp radii on a jade disc, so it reads as a carved stone
+                // button rather than a stock Material circle.
                 FloatingActionButton(
                     onClick = {
                         editingTransaction = null
                         editorVisible = true
                     },
+                    shape = RoundedCornerShape(18.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    elevation = FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 4.dp,
+                        pressedElevation = 10.dp,
+                        focusedElevation = 4.dp,
+                        hoveredElevation = 6.dp
+                    )
                 ) {
-                    Icon(imageVector = Icons.Rounded.Add, contentDescription = "记一笔")
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "记一笔",
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            when (currentTab) {
-                MainTab.BILLS -> BillsScreen(
-                    state = state,
-                    onChannelFilterSelected = viewModel::setChannelFilter,
-                    onFilterChange = viewModel::updateFilter,
-                    onLedgerSelected = viewModel::setActiveLedger,
-                    onAddLedger = viewModel::addLedger,
-                    onCalendarMonthChange = viewModel::setCalendarMonth,
-                    onCalendarDaySelected = viewModel::selectCalendarDay,
-                    onTransactionClick = { transaction ->
-                        editingTransaction = transaction
-                        editorVisible = true
-                    },
-                    onQuickSimulate = {
-                        val sample = quickSample
-                        if (sample != null) {
-                            viewModel.commitSimulatedEvent(sample.event)
-                        }
-                    },
-                    onOpenQuickRecord = {
-                        viewModel.clearQuickTextPreview()
-                        quickRecordVisible = true
-                    },
-                    onPickReceiptImage = launchReceiptPicker
-                )
+            // Cross-fade instead of a hard cut: the paper stays still, the content exhales.
+            Crossfade(
+                targetState = currentTab,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                label = "tabContent"
+            ) { tab ->
+                when (tab) {
+                    MainTab.BILLS -> BillsScreen(
+                        state = state,
+                        onChannelFilterSelected = viewModel::setChannelFilter,
+                        onFilterChange = viewModel::updateFilter,
+                        onLedgerSelected = viewModel::setActiveLedger,
+                        onAddLedger = viewModel::addLedger,
+                        onCalendarMonthChange = viewModel::setCalendarMonth,
+                        onCalendarDaySelected = viewModel::selectCalendarDay,
+                        onTransactionClick = { transaction ->
+                            editingTransaction = transaction
+                            editorVisible = true
+                        },
+                        onQuickSimulate = {
+                            val sample = quickSample
+                            if (sample != null) {
+                                viewModel.commitSimulatedEvent(sample.event)
+                            }
+                        },
+                        onOpenQuickRecord = {
+                            viewModel.clearQuickTextPreview()
+                            quickRecordVisible = true
+                        },
+                        onPickReceiptImage = launchReceiptPicker
+                    )
 
-                MainTab.ASSETS -> AssetsScreen(
-                    state = state,
-                    onAddAccount = viewModel::addAccount,
-                    onUpdateAccountBalance = viewModel::updateAccountBalance,
-                    onDeleteAccount = viewModel::deleteAccount,
-                    onTransfer = viewModel::recordTransfer,
-                    onMarkReimbursed = viewModel::markReimbursed
-                )
+                    MainTab.ASSETS -> AssetsScreen(
+                        state = state,
+                        onAddAccount = viewModel::addAccount,
+                        onUpdateAccountBalance = viewModel::updateAccountBalance,
+                        onDeleteAccount = viewModel::deleteAccount,
+                        onTransfer = viewModel::recordTransfer,
+                        onMarkReimbursed = viewModel::markReimbursed
+                    )
 
-                MainTab.STATS -> StatsScreen(
-                    state = state,
-                    onPeriodSelected = viewModel::setStatsPeriod,
-                    onTypeSelected = viewModel::setStatsType,
-                    onSetCategoryBudget = viewModel::setCategoryBudget,
-                    onDeleteCategoryBudget = viewModel::deleteCategoryBudget
-                )
+                    MainTab.STATS -> StatsScreen(
+                        state = state,
+                        onPeriodSelected = viewModel::setStatsPeriod,
+                        onTypeSelected = viewModel::setStatsType,
+                        onSetCategoryBudget = viewModel::setCategoryBudget,
+                        onDeleteCategoryBudget = viewModel::deleteCategoryBudget
+                    )
 
-                MainTab.RULES -> RulesScreen(
-                    state = state,
-                    onAddRule = viewModel::addRule,
-                    onToggleRule = viewModel::toggleRule,
-                    onDeleteRule = viewModel::deleteRule,
-                    onAddCategory = viewModel::addCustomCategory,
-                    onAddRecurring = viewModel::addRecurringTemplate,
-                    onToggleRecurring = viewModel::toggleRecurringTemplate,
-                    onRunRecurringNow = viewModel::runRecurringTemplateNow,
-                    onDeleteRecurring = viewModel::deleteRecurringTemplate,
-                    onSetCategoryBudget = viewModel::setCategoryBudget
-                )
+                    MainTab.RULES -> RulesScreen(
+                        state = state,
+                        onAddRule = viewModel::addRule,
+                        onToggleRule = viewModel::toggleRule,
+                        onDeleteRule = viewModel::deleteRule,
+                        onAddCategory = viewModel::addCustomCategory,
+                        onAddRecurring = viewModel::addRecurringTemplate,
+                        onToggleRecurring = viewModel::toggleRecurringTemplate,
+                        onRunRecurringNow = viewModel::runRecurringTemplateNow,
+                        onDeleteRecurring = viewModel::deleteRecurringTemplate,
+                        onSetCategoryBudget = viewModel::setCategoryBudget
+                    )
 
-                MainTab.SETTINGS -> SettingsScreen(
-                    state = state,
-                    onSettingsChange = viewModel::updateSettings,
-                    onSimulateParse = viewModel::simulateParse,
-                    onCommitEvent = viewModel::commitSimulatedEvent,
-                    onClearSimulation = viewModel::clearSimulation,
-                    onBuildCsv = viewModel::buildCsvExport,
-                    onImportOfficialCsv = viewModel::importOfficialCsv,
-                    onExportBackupJson = viewModel::exportBackupJson,
-                    onRestoreBackupJson = viewModel::restoreBackupJson,
-                    onPreviewFloatingOverlay = viewModel::previewFloatingOverlay,
-                    onOpenQuickRecord = {
-                        viewModel.clearQuickTextPreview()
-                        quickRecordVisible = true
-                    },
-                    onPickReceiptImage = launchReceiptPicker,
-                    onTestDeepLink = viewModel::handleDeepLink
-                )
+                    MainTab.SETTINGS -> SettingsScreen(
+                        state = state,
+                        onSettingsChange = viewModel::updateSettings,
+                        onSimulateParse = viewModel::simulateParse,
+                        onCommitEvent = viewModel::commitSimulatedEvent,
+                        onClearSimulation = viewModel::clearSimulation,
+                        onBuildCsv = viewModel::buildCsvExport,
+                        onImportOfficialCsv = viewModel::importOfficialCsv,
+                        onExportBackupJson = viewModel::exportBackupJson,
+                        onRestoreBackupJson = viewModel::restoreBackupJson,
+                        onPreviewFloatingOverlay = viewModel::previewFloatingOverlay,
+                        onOpenQuickRecord = {
+                            viewModel.clearQuickTextPreview()
+                            quickRecordVisible = true
+                        },
+                        onPickReceiptImage = launchReceiptPicker,
+                        onTestDeepLink = viewModel::handleDeepLink
+                    )
+                }
             }
         }
     }

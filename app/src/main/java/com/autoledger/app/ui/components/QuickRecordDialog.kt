@@ -1,5 +1,6 @@
 package com.autoledger.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,11 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,7 +65,7 @@ private val TAG_REGEX = Regex("#([^\\s#]+)")
 /**
  * 一句话速记面板。
  *
- * 设计前提：这是**零权限**入口。用户不需要给通知使用权、无障碍、短信中的任何一个，只要会打字
+ * 设计前提：这是零权限入口。用户不需要给通知使用权、无障碍、短信中的任何一个，只要会打字
  * 就能记一笔；面板里的一切（解析、分类、预览）都在本机完成，没有任何网络请求。
  *
  * 输入框的文本由面板自己持有（[text]），解析结果由外部 [preview] 回灌 —— 两者用
@@ -109,17 +110,18 @@ fun QuickRecordDialog(
         properties = DialogProperties(usePlatformDefaultWidth = true)
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 8.dp
+            tonalElevation = 3.dp,
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 620.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
+                    .padding(horizontal = 22.dp, vertical = 20.dp)
             ) {
                 // ---- 标题 --------------------------------------------------
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -134,18 +136,32 @@ fun QuickRecordDialog(
                         text = "一句话速记",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    Spacer(Modifier.weight(1f))
+                    // 玉青徽标 —— 强调零权限
+                    Surface(
+                        shape = RoundedCornerShape(percent = 50),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                    ) {
+                        Text(
+                            text = "免敏感权限",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
                 Text(
-                    text = "免敏感权限 · 输入一句话自动识别金额、商户、渠道与分类",
+                    text = "输入一句话自动识别金额、商户、渠道与分类",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
 
                 // ---- 输入框 ------------------------------------------------
                 OutlinedTextField(
@@ -182,7 +198,7 @@ fun QuickRecordDialog(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
 
                 // ---- 实时预览卡片 ------------------------------------------
                 QuickPreviewCard(
@@ -224,7 +240,7 @@ fun QuickRecordDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onPickReceiptImage,
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -282,23 +298,26 @@ private fun QuickPreviewCard(
     val failed = previewFresh && amountCents == null && !preview?.errorMessage.isNullOrBlank()
 
     val containerColor: Color = when {
-        recognised -> IncomeGreen.copy(alpha = 0.10f)
-        failed -> WarmAccent.copy(alpha = 0.12f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        recognised -> IncomeGreen.copy(alpha = 0.08f)
+        failed -> WarmAccent.copy(alpha = 0.10f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
     }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             when {
                 recognised && amountCents != null -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "¥" + formatCents(amountCents),
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
                             fontWeight = FontWeight.Bold,
                             color = typeColor(draft?.type ?: TransactionType.EXPENSE)
                         )
@@ -325,11 +344,11 @@ private fun QuickPreviewCard(
                         }
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(4.dp))
 
                     DetailRow(
                         label = "商户",
@@ -367,7 +386,7 @@ private fun QuickPreviewCard(
                     )
 
                     if (tags.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

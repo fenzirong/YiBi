@@ -1,5 +1,6 @@
 package com.autoledger.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -53,12 +55,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.autoledger.app.model.LedgerBook
 import com.autoledger.app.model.PaymentChannel
 import com.autoledger.app.model.ReimbursementStatus
@@ -261,7 +266,7 @@ private fun BillsTopBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp, top = 14.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -269,15 +274,20 @@ private fun BillsTopBar(
                     text = "一笔",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = "自动记账 · ${state.calendarMonth} 月已记 ${state.monthTransactionCount} 笔",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Spacer(Modifier.width(8.dp))
 
             LedgerPill(
                 name = state.activeLedgerName,
@@ -288,7 +298,7 @@ private fun BillsTopBar(
             )
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 两条零权限入口：速记（一句话解析）与识图（离线 OCR），全程不碰敏感权限。
@@ -299,7 +309,7 @@ private fun BillsTopBar(
                 onClick = onOpenQuickRecord
             )
 
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
 
             QuickActionPill(
                 icon = Icons.Rounded.DocumentScanner,
@@ -312,7 +322,11 @@ private fun BillsTopBar(
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
             ) {
                 Row(modifier = Modifier.padding(2.dp)) {
                     ViewModeIcon(
@@ -347,16 +361,16 @@ private fun QuickActionPill(
         modifier = Modifier.clickable { onClick() }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -450,7 +464,7 @@ private fun ViewModeIcon(
                 }
             )
             .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Icon(
             imageVector = icon,
@@ -460,7 +474,7 @@ private fun ViewModeIcon(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
     }
 }
@@ -546,69 +560,153 @@ private fun FilterChipRow(
     }
 }
 
+/**
+ * 月度概览 hero：深翠墨斜向渐变 + 白色高对比文本 + 半透明预算进度条。
+ *
+ * 预算只统计当前账本下的分类预算；一个预算都没设时整条进度区不出现，避免出现 0/0 的空条。
+ */
 @Composable
 private fun MonthStrip(state: MainUiState) {
-    Surface(
+    val budgetCents = state.categoryBudgets
+        .filter { it.ledgerId == state.activeLedgerId }
+        .sumOf { it.monthlyLimitCents }
+    val budgetRatio = if (budgetCents > 0L) {
+        (state.monthExpenseCents.toFloat() / budgetCents.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val onCard = Color.White
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface
+            .padding(horizontal = 20.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(listOf(Color(0xFF0D4F47), Color(0xFF147A6E)))
+            )
+            .padding(horizontal = 18.dp, vertical = 16.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StripMetric(
-                label = "${state.calendarMonth} 月支出",
-                value = "¥" + formatCentsGrouped(state.monthExpenseCents),
-                valueColor = MaterialTheme.colorScheme.onSurface,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${state.calendarMonth} 月支出",
+                style = MaterialTheme.typography.labelLarge,
+                color = onCard.copy(alpha = 0.82f),
                 modifier = Modifier.weight(1f)
             )
-            StripMetric(
+            Text(
+                text = "已记 ${state.monthTransactionCount} 笔",
+                style = MaterialTheme.typography.labelSmall.tnum(),
+                color = onCard.copy(alpha = 0.70f)
+            )
+        }
+
+        Spacer(Modifier.height(5.dp))
+
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = "¥",
+                style = MaterialTheme.typography.titleMedium.tnum(),
+                color = onCard.copy(alpha = 0.90f),
+                modifier = Modifier.padding(bottom = 3.dp)
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = formatCentsGrouped(state.monthExpenseCents),
+                style = MaterialTheme.typography.displaySmall.tnum(),
+                fontWeight = FontWeight.Bold,
+                color = onCard,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HeroFigure(
                 label = "收入",
                 value = "¥" + formatCentsGrouped(state.monthIncomeCents),
-                valueColor = IncomeGreen,
                 modifier = Modifier.weight(1f)
             )
-            StripMetric(
+            HeroFigure(
                 label = "结余",
                 value = "¥" + formatCentsGrouped(state.monthBalanceCents),
-                valueColor = if (state.monthBalanceCents < 0L) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        if (budgetCents > 0L) {
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "本月预算",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onCard.copy(alpha = 0.72f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "¥" + formatCentsGrouped(budgetCents),
+                    style = MaterialTheme.typography.labelSmall.tnum(),
+                    color = onCard.copy(alpha = 0.90f),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${(budgetRatio * 100f).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall.tnum(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = onCard
+                )
+            }
+            Spacer(Modifier.height(7.dp))
+            BudgetProgressBar(progress = budgetRatio)
         }
     }
 }
 
+/** hero 里的次级指标：小标签 + 半粗等宽金额，白字承载在渐变上。 */
 @Composable
-private fun StripMetric(
-    label: String,
-    value: String,
-    valueColor: Color,
-    modifier: Modifier = Modifier
-) {
+private fun HeroFigure(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = Color.White.copy(alpha = 0.72f)
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = valueColor,
+            style = MaterialTheme.typography.titleSmall.tnum(),
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
+
+/** 半透明轨道 + 白色填充：不抢 hero 的视觉重心，又能一眼看出预算余量。 */
+@Composable
+private fun BudgetProgressBar(progress: Float) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(Color.White.copy(alpha = 0.20f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color.White.copy(alpha = 0.88f))
+        )
+    }
+}
+
+/** 等宽数字：金额列左右对齐，滚动或动画时不会抖动。 */
+private fun TextStyle.tnum(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 // ---------------------------------------------------------------------------
 // 日历热力图
@@ -640,8 +738,12 @@ private fun CalendarHeatmap(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -803,7 +905,7 @@ private fun CalendarDayCell(
         if (summaryExpense > 0L) {
             Text(
                 text = formatCents(summaryExpense),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -811,7 +913,7 @@ private fun CalendarDayCell(
         } else if (summaryIncome > 0L) {
             Text(
                 text = "+" + formatCents(summaryIncome),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = IncomeGreen,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -858,7 +960,7 @@ private fun DayHeader(dayStart: Long, transactions: List<Transaction>) {
         if (expense > 0L) {
             Text(
                 text = "支 ${formatCents(expense)}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -866,7 +968,7 @@ private fun DayHeader(dayStart: Long, transactions: List<Transaction>) {
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "收 ${formatCents(income)}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = IncomeGreen
             )
         }
@@ -879,8 +981,12 @@ private fun TransactionRow(transaction: Transaction, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
     ) {
         Row(
             modifier = Modifier
@@ -943,7 +1049,7 @@ private fun TransactionRow(transaction: Transaction, onClick: () -> Unit) {
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = signedAmount(transaction),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.tnum(),
                     fontWeight = FontWeight.Bold,
                     color = typeColor(transaction.type),
                     maxLines = 1

@@ -2,21 +2,45 @@
 <resources>
 
     <!--
-      Minimal shell theme. The real Material 3 colour scheme is built in Compose
-      (MaterialTheme with dynamic / custom ColorScheme), so this only needs to be a
-      NoActionBar window theme.
+      YiBi (一笔) — "宣纸玉青" (warm rice-paper & deep jade) + "曜石翠墨" (obsidian & soft jade)
+      editorial palette, mirrored here only so the window chrome (background, system bars) matches
+      the Compose theme before the first frame is drawn.
 
-      NOTE: the parent is the framework Material theme on purpose — the project does
-      not depend on com.google.android.material (MDC), which is what ships
-      Theme.Material3.* / Theme.MaterialComponents.*. Referencing those parents would
-      fail resource linking with "style/Theme.Material3... not found". Day/night is
-      handled by MaterialTheme in Compose, not by this XML theme.
+      NOTE: the parent is the framework Material theme on purpose — the project does not depend on
+      com.google.android.material (MDC), which is what ships Theme.Material3.* /
+      Theme.MaterialComponents.*. Referencing those parents would fail resource linking with
+      "style/Theme.Material3... not found". Day/night is resolved by MaterialTheme in Compose
+      (ui/theme/Theme.kt), not by this XML theme; these colours are the light-mode defaults and
+      are only visible for the brief window before Compose composes its first frame.
     -->
+
+    <!-- Light — 宣纸玉青 -->
+    <color name="yibi_paper">#FFF6F5F0</color>
+    <color name="yibi_paper_surface">#FFFFFFFF</color>
+    <color name="yibi_paper_variant">#FFEFEDE6</color>
+    <color name="yibi_hairline">#FFE8E6DF</color>
+    <color name="yibi_jade">#FF0F6B60</color>
+    <color name="yibi_jade_container">#FFD7F0EC</color>
+    <color name="yibi_champagne">#FFC98A2E</color>
+    <color name="yibi_expense">#FFD64545</color>
+    <color name="yibi_income">#FF168A5B</color>
+
+    <!-- Dark — 曜石翠墨 -->
+    <color name="yibi_obsidian">#FF0E1111</color>
+    <color name="yibi_obsidian_surface">#FF171C1C</color>
+    <color name="yibi_obsidian_variant">#FF202727</color>
+    <color name="yibi_obsidian_hairline">#FF283232</color>
+    <color name="yibi_jade_light">#FF4FD1BE</color>
+
     <style name="Theme.AutoLedger" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
+        <!-- Warm rice-paper window background: no white flash before Compose draws. -->
+        <item name="android:windowBackground">@color/yibi_paper</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorBackground">@color/yibi_paper</item>
+        <item name="android:windowContentTransitions">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
     </style>
 
 </resources>

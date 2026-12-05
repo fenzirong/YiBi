@@ -1,10 +1,12 @@
 package com.autoledger.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,10 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.autoledger.app.model.Category
 import com.autoledger.app.model.CategoryBudget
 import com.autoledger.app.model.CategoryStat
@@ -52,11 +57,8 @@ import com.autoledger.app.ui.MainUiState
 import com.autoledger.app.ui.components.CategoryAvatar
 import com.autoledger.app.ui.components.DonutChart
 import com.autoledger.app.ui.components.EmptyState
-import com.autoledger.app.ui.components.SectionCard
-import com.autoledger.app.ui.components.SegmentedChoice
 import com.autoledger.app.ui.components.SelectableChip
 import com.autoledger.app.ui.components.ShareBar
-import com.autoledger.app.ui.components.StatTile
 import com.autoledger.app.ui.components.TrendBarChart
 import com.autoledger.app.ui.components.channelBadgeColor
 import com.autoledger.app.ui.components.colorFromHex
@@ -73,6 +75,75 @@ import kotlin.math.roundToLong
 
 /** Ratio of a budget already spent that triggers the warning styling. */
 private const val BUDGET_WARN_THRESHOLD = 0.9f
+
+// ---------------------------------------------------------------------------
+// Editorial scaffolding
+// ---------------------------------------------------------------------------
+
+/** Tabular figures: every numeral on this screen is a ledger figure and must line up. */
+private fun TextStyle.tnum(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/** 1.dp hairline used instead of shadows to separate content. */
+@Composable
+private fun statsHairline(): Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+
+/** The screen's only container shape: crisp 20.dp rice-paper card with a 1.dp hairline. */
+@Composable
+private fun StatsCard(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, statsHairline()),
+        shadowElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (trailing != null) {
+                    trailing()
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            content()
+        }
+    }
+}
+
+/** Letterspaced micro label that opens a screen, the way a magazine runs an eyebrow line. */
+@Composable
+private fun StatsEyebrow(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------
 
 /**
  * 统计 tab: period + direction switch, KPI grid, per-category budget progress (with overspend
@@ -91,98 +162,41 @@ fun StatsScreen(
     val periodIndex = periodOptions.indexOf(state.statsPeriod).coerceAtLeast(0)
     val summary = state.stats
     val typeIndex = if (state.statsType == TransactionType.INCOME) 1 else 0
+    val overspent = state.categoryBudgets.filter { budget ->
+        budget.monthlyLimitCents > 0L && monthSpentCents(state, budget) >= budget.monthlyLimitCents
+    }
 
     var budgetDialogVisible by remember { mutableStateOf(false) }
     var editingCategoryId by remember { mutableStateOf<Long?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 108.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column {
-                Text(
-                    text = "统计",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "${state.statsPeriod.displayName} · 共 ${summary?.transactionCount ?: 0} 笔记录",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(14.dp))
-                SegmentedChoice(
-                    options = periodOptions.map { it.displayName },
-                    selectedIndex = periodIndex,
-                    onSelect = { index -> onPeriodSelected(periodOptions[index]) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SegmentedChoice(
-                        options = listOf("支出", "收入"),
-                        selectedIndex = typeIndex,
-                        onSelect = { index ->
-                            onTypeSelected(
-                                if (index == 1) TransactionType.INCOME else TransactionType.EXPENSE
-                            )
-                        },
-                        modifier = Modifier.width(168.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = if (typeIndex == 0) "趋势图聚焦支出" else "趋势图聚焦收入",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
-                    )
-                }
-            }
+            StatsHeader(
+                periodLabel = state.statsPeriod.displayName,
+                transactionCount = summary?.transactionCount ?: 0
+            )
         }
 
         item {
-            SectionCard(title = "概览", subtitle = state.statsPeriod.displayName + "汇总") {
-                if (summary == null) {
-                    Text(
-                        text = "暂无统计数据",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        StatTile(
-                            label = "总支出",
-                            value = "¥" + formatCentsGrouped(summary.totalExpenseCents),
-                            valueColor = ExpenseRed,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatTile(
-                            label = "总收入",
-                            value = "¥" + formatCentsGrouped(summary.totalIncomeCents),
-                            valueColor = IncomeGreen,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        StatTile(
-                            label = "结余",
-                            value = "¥" + formatCentsGrouped(summary.netBalanceCents),
-                            valueColor = if (summary.netBalanceCents >= 0L) IncomeGreen else ExpenseRed,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatTile(
-                            label = "日均支出",
-                            value = "¥" + formatCentsGrouped(summary.dailyAverageExpenseCents),
-                            valueColor = TransferSlate,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+            StatsFilterPanel(
+                periodOptions = periodOptions.map { it.displayName },
+                periodIndex = periodIndex,
+                onPeriodSelect = { index -> onPeriodSelected(periodOptions[index]) },
+                typeIndex = typeIndex,
+                onTypeSelect = { index ->
+                    onTypeSelected(if (index == 1) TransactionType.INCOME else TransactionType.EXPENSE)
                 }
-            }
+            )
+        }
+
+        item { KpiCard(summary = summary, periodLabel = state.statsPeriod.displayName) }
+
+        if (overspent.isNotEmpty()) {
+            item { OverspendAlertCard(overspent = overspent, state = state) }
         }
 
         item {
@@ -222,7 +236,349 @@ fun StatsScreen(
 }
 
 // ---------------------------------------------------------------------------
-// Category budget progress / overspend warning
+// Header + filter panel
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun StatsHeader(periodLabel: String, transactionCount: Int) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(13.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+            )
+            Spacer(Modifier.width(8.dp))
+            StatsEyebrow(text = "一笔 · 账目分析")
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "统计",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = "$periodLabel · 共 $transactionCount 笔记录",
+            style = MaterialTheme.typography.bodySmall.tnum(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** Soft container holding the refined period switcher and the expense / income pill toggle. */
+@Composable
+private fun StatsFilterPanel(
+    periodOptions: List<String>,
+    periodIndex: Int,
+    onPeriodSelect: (Int) -> Unit,
+    typeIndex: Int,
+    onTypeSelect: (Int) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, statsHairline()),
+        shadowElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            PeriodSwitcher(
+                options = periodOptions,
+                selectedIndex = periodIndex,
+                onSelect = onPeriodSelect
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TypePillToggle(selectedIndex = typeIndex, onSelect = onTypeSelect)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = if (typeIndex == 0) "趋势图聚焦支出" else "趋势图聚焦收入",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+/** Refined segmented switcher: jade hairline on the selected cell, quiet track behind it. */
+@Composable
+private fun PeriodSwitcher(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, statsHairline())
+    ) {
+        Row(modifier = Modifier.padding(3.dp)) {
+            options.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) },
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                    border = if (selected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f))
+                    } else {
+                        null
+                    },
+                    shadowElevation = if (selected) 1.dp else 0.dp
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Expense / income pill toggle — red for spend, green for income, never both at once. */
+@Composable
+private fun TypePillToggle(selectedIndex: Int, onSelect: (Int) -> Unit) {
+    val labels = listOf("支出", "收入")
+    val accents = listOf(ExpenseRed, IncomeGreen)
+    Surface(
+        modifier = Modifier.width(168.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, statsHairline())
+    ) {
+        Row(modifier = Modifier.padding(3.dp)) {
+            labels.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                val accent = accents[index]
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) },
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (selected) accent.copy(alpha = 0.14f) else Color.Transparent,
+                    border = if (selected) {
+                        BorderStroke(1.dp, accent.copy(alpha = 0.42f))
+                    } else {
+                        null
+                    }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// KPI strip
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun KpiCard(summary: StatsSummary?, periodLabel: String) {
+    StatsCard(
+        title = "概览",
+        subtitle = if (summary == null) "$periodLabel 暂无汇总" else "$periodLabel 汇总 · 金额单位 元"
+    ) {
+        if (summary == null) {
+            Text(
+                text = "暂无统计数据",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                KpiCell(
+                    label = "总支出",
+                    value = "¥" + formatCentsGrouped(summary.totalExpenseCents),
+                    valueColor = ExpenseRed,
+                    modifier = Modifier.weight(1f)
+                )
+                KpiRule()
+                KpiCell(
+                    label = "总收入",
+                    value = "¥" + formatCentsGrouped(summary.totalIncomeCents),
+                    valueColor = IncomeGreen,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(statsHairline())
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                KpiCell(
+                    label = "结余",
+                    value = "¥" + formatCentsGrouped(summary.netBalanceCents),
+                    valueColor = if (summary.netBalanceCents >= 0L) IncomeGreen else ExpenseRed,
+                    modifier = Modifier.weight(1f)
+                )
+                KpiRule()
+                KpiCell(
+                    label = "日均支出",
+                    value = "¥" + formatCentsGrouped(summary.dailyAverageExpenseCents),
+                    valueColor = TransferSlate,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.tnum(),
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun KpiRule() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 14.dp)
+            .width(1.dp)
+            .height(34.dp)
+            .background(statsHairline())
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Overspend alert
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun OverspendAlertCard(overspent: List<CategoryBudget>, state: MainUiState) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = ExpenseRed.copy(alpha = 0.06f),
+        border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.28f)),
+        shadowElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .background(ExpenseRed.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = ExpenseRed,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "超支提醒",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ExpenseRed
+                    )
+                    Text(
+                        text = "${overspent.size} 个分类已用尽本月预算",
+                        style = MaterialTheme.typography.labelSmall.tnum(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            overspent.take(4).forEach { budget ->
+                val category = state.categoryById(budget.categoryId)
+                val spent = monthSpentCents(state, budget)
+                val excess = (spent - budget.monthlyLimitCents).coerceAtLeast(0L)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = category?.name ?: "未分类",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "超出 ¥" + formatCents(excess),
+                        style = MaterialTheme.typography.labelMedium.tnum(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = ExpenseRed
+                    )
+                }
+            }
+            if (overspent.size > 4) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "另有 ${overspent.size - 4} 个分类超支",
+                    style = MaterialTheme.typography.labelSmall.tnum(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Category budget progress
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -238,7 +594,7 @@ private fun BudgetProgressCard(
         budget.monthlyLimitCents > 0L && spent >= budget.monthlyLimitCents
     }
 
-    SectionCard(
+    StatsCard(
         title = "分类预算",
         subtitle = when {
             budgets.isEmpty() -> "为高频分类设置月度上限，超支会标红提醒"
@@ -246,30 +602,7 @@ private fun BudgetProgressCard(
             else -> "本月共 ${budgets.size} 个分类预算"
         },
         trailing = {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                modifier = Modifier.clickable { onAddBudget() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "设置分类预算",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
+            StatsAddPill(label = "设置分类预算", onClick = onAddBudget)
         }
     ) {
         if (budgets.isEmpty()) {
@@ -289,16 +622,49 @@ private fun BudgetProgressCard(
                     onDelete = { onDeleteBudget(budget.id) }
                 )
                 if (index != budgets.lastIndex) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            .background(statsHairline())
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StatsAddPill(
+    label: String,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.primary
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = tint.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f)),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = tint
+            )
         }
     }
 }
@@ -327,13 +693,14 @@ private fun BudgetRow(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (warn) {
-            accent.copy(alpha = 0.10f)
+            accent.copy(alpha = 0.08f)
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
         },
+        border = BorderStroke(1.dp, if (warn) accent.copy(alpha = 0.30f) else statsHairline()),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CategoryAvatar(
                     iconName = category?.iconName?.ifBlank { "category" } ?: "category",
@@ -355,7 +722,8 @@ private fun BudgetRow(
                             Spacer(Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(5.dp),
-                                color = accent.copy(alpha = 0.18f)
+                                color = accent.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.34f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
@@ -381,13 +749,13 @@ private fun BudgetRow(
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = "已用 ¥${formatCents(spent)} / 预算 ¥${formatCents(limit)}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tnum(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
                     text = if (limit > 0L) "${(ratio * 100f).roundToLong()}%" else "—",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.tnum(),
                     fontWeight = FontWeight.SemiBold,
                     color = accent
                 )
@@ -406,26 +774,26 @@ private fun BudgetRow(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(9.dp))
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 val fill = ratio.coerceIn(0f, 1f).coerceAtLeast(if (ratio > 0f) 0.02f else 0f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(fill)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
                         .background(accent)
                 )
             }
 
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(6.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -434,7 +802,7 @@ private fun BudgetRow(
                     } else {
                         "剩余 ¥${formatCents(remaining)}"
                     },
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.tnum(),
                     fontWeight = if (warn) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (warn) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -500,7 +868,7 @@ private fun CategoryBudgetDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         title = { Text("设置分类预算", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -585,9 +953,9 @@ private fun CategoryBreakdownCard(summary: StatsSummary?) {
     val stats = summary?.categoryStats.orEmpty()
     val total = stats.sumOf { it.amountCents }
 
-    SectionCard(
+    StatsCard(
         title = "分类构成",
-        subtitle = if (stats.isEmpty()) "本周期还没有分类数据" else "共 ${stats.size} 个分类"
+        subtitle = if (stats.isEmpty()) "本周期还没有分类数据" else "共 ${stats.size} 个分类 · 按金额排序"
     ) {
         if (stats.isEmpty()) {
             EmptyState(
@@ -628,7 +996,7 @@ private fun CategoryBreakdownCard(summary: StatsSummary?) {
                             )
                             Text(
                                 text = formatPercent(shareOf(stat, total)),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.tnum(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -636,7 +1004,14 @@ private fun CategoryBreakdownCard(summary: StatsSummary?) {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(statsHairline())
+            )
+            Spacer(Modifier.height(6.dp))
 
             stats.sortedByDescending { it.amountCents }.forEach { stat ->
                 CategoryRankRow(stat = stat, total = total)
@@ -648,7 +1023,7 @@ private fun CategoryBreakdownCard(summary: StatsSummary?) {
 @Composable
 private fun CategoryRankRow(stat: CategoryStat, total: Long) {
     val fraction = shareOf(stat, total)
-    Column(modifier = Modifier.padding(vertical = 5.dp)) {
+    Column(modifier = Modifier.padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CategoryAvatar(
                 iconName = stat.iconName.ifBlank { "category" },
@@ -667,19 +1042,19 @@ private fun CategoryRankRow(stat: CategoryStat, total: Long) {
             )
             Text(
                 text = "${stat.count} 笔 · ${formatPercent(fraction)}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.width(10.dp))
             Text(
                 text = "¥" + formatCents(stat.amountCents),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.tnum(),
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.End
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         ShareBar(
             fraction = fraction,
             color = colorFromHex(stat.colorHex),
@@ -698,7 +1073,7 @@ private fun shareOf(stat: CategoryStat, total: Long): Float {
 @Composable
 private fun TrendCard(summary: StatsSummary?, showExpense: Boolean) {
     val points = summary?.trendPoints.orEmpty()
-    SectionCard(
+    StatsCard(
         title = if (showExpense) "支出趋势" else "收入趋势",
         subtitle = when {
             points.isEmpty() -> "本周期还没有趋势数据"
@@ -713,21 +1088,30 @@ private fun TrendCard(summary: StatsSummary?, showExpense: Boolean) {
                 message = "有了账单之后，这里会画出每一段的起伏。"
             )
         } else {
-            TrendBarChart(
-                points = points,
-                showExpense = showExpense,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp)
-            )
-            Spacer(Modifier.height(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f))
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                TrendBarChart(
+                    points = points,
+                    showExpense = showExpense,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
             val total = points.sumOf { if (showExpense) it.expenseCents else it.incomeCents }
             val peak = points.maxByOrNull { if (showExpense) it.expenseCents else it.incomeCents }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "合计 ¥${formatCentsGrouped(total)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "合计 ¥" + formatCentsGrouped(total),
+                    style = MaterialTheme.typography.labelMedium.tnum(),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 if (peak != null) {
@@ -735,7 +1119,7 @@ private fun TrendCard(summary: StatsSummary?, showExpense: Boolean) {
                         text = "最高 ${peak.label} · ¥" + formatCents(
                             if (showExpense) peak.expenseCents else peak.incomeCents
                         ),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tnum(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -749,7 +1133,7 @@ private fun ChannelCard(summary: StatsSummary?) {
     val channels = summary?.channelStats.orEmpty().sortedByDescending { it.amountCents }
     val total = channels.sumOf { it.amountCents }
 
-    SectionCard(
+    StatsCard(
         title = "支付渠道占比",
         subtitle = if (channels.isEmpty()) "本周期还没有渠道数据" else "微信 / 支付宝 / 银行卡的使用分布"
     ) {
@@ -760,8 +1144,18 @@ private fun ChannelCard(summary: StatsSummary?) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            channels.forEach { stat ->
+            channels.forEachIndexed { index, stat ->
                 ChannelRow(stat = stat, total = total)
+                if (index != channels.lastIndex) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(statsHairline())
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
             }
         }
     }
@@ -779,42 +1173,42 @@ private fun ChannelRow(stat: ChannelStat, total: Long) {
         0f
     }
 
-    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+    Column(modifier = Modifier.padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(tint.copy(alpha = 0.14f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = tint.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, tint.copy(alpha = 0.30f))
             ) {
                 Text(
                     text = stat.channel.displayName,
                     style = MaterialTheme.typography.labelMedium,
                     color = tint,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
             Spacer(Modifier.width(10.dp))
             Text(
                 text = "${stat.count} 笔",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = "¥" + formatCents(stat.amountCents),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.tnum(),
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.width(8.dp))
             Text(
                 text = formatPercent(fraction),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tnum(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         ShareBar(fraction = fraction, color = tint)
     }
 }

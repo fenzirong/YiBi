@@ -1,5 +1,6 @@
 package com.autoledger.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,7 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +42,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.autoledger.app.model.Account
 import com.autoledger.app.model.AccountType
 import com.autoledger.app.model.Category
@@ -138,23 +143,58 @@ fun TransactionEditorDialog(
         (selectedCategoryId != 0L || isTransfer) &&
         (!isTransfer || (accountId != null && toAccountId != null && accountId != toAccountId))
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = if (isEditing) "编辑账单" else "记一笔",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = true)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 560.dp)
+                    .heightIn(max = 640.dp)
                     .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 20.dp)
             ) {
+                // ---- 标题 --------------------------------------------------
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (isEditing) "编辑账单" else "记一笔",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isEditing && initial != null) {
+                        TextButton(
+                            onClick = {
+                                onDelete(initial.id)
+                                onDismiss()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "删除",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // ---- 方向选择 ----------------------------------------------
                 SegmentedChoice(
                     options = directionLabels,
                     selectedIndex = directionIndex,
@@ -186,23 +226,47 @@ fun TransactionEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Spacer(Modifier.height(18.dp))
+
+                // ---- 金额 --------------------------------------------------
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "¥",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = typeColor(type),
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { input ->
+                                amountText = input.filter { it.isDigit() || it == '.' }.take(12)
+                            },
+                            placeholder = { Text("0.00") },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(14.dp))
 
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { input ->
-                        amountText = input.filter { it.isDigit() || it == '.' }.take(12)
-                    },
-                    label = { Text("金额（元）") },
-                    placeholder = { Text("0.00") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.headlineSmall,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(10.dp))
-
+                // ---- 商户 / 来源 -------------------------------------------
                 OutlinedTextField(
                     value = merchant,
                     onValueChange = { merchant = it.take(40) },
@@ -217,11 +281,12 @@ fun TransactionEditorDialog(
                     },
                     placeholder = { Text("例如：星巴克、工资") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 // ---- 分类 --------------------------------------------------
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 SectionLabel("分类")
                 Spacer(Modifier.height(8.dp))
 
@@ -260,7 +325,7 @@ fun TransactionEditorDialog(
 
                 // ---- 支付渠道 ----------------------------------------------
                 if (!isTransfer) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     SectionLabel("支付渠道")
                     Spacer(Modifier.height(8.dp))
                     Column {
@@ -296,7 +361,7 @@ fun TransactionEditorDialog(
 
                 // ---- 账户 --------------------------------------------------
                 if (accounts.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     SectionLabel(if (isTransfer) "转出账户" else "账户")
                     Spacer(Modifier.height(8.dp))
                     Column {
@@ -332,7 +397,7 @@ fun TransactionEditorDialog(
                 }
 
                 if (isTransfer && accounts.size > 1) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     SectionLabel("转入账户")
                     Spacer(Modifier.height(8.dp))
                     Column {
@@ -362,7 +427,7 @@ fun TransactionEditorDialog(
 
                 // ---- 账本 --------------------------------------------------
                 if (ledgers.size > 1) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     SectionLabel("记账到")
                     Spacer(Modifier.height(8.dp))
                     Row(
@@ -386,7 +451,7 @@ fun TransactionEditorDialog(
 
                 // ---- 报销 --------------------------------------------------
                 if (!isTransfer) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     SectionLabel("报销状态")
                     Spacer(Modifier.height(8.dp))
                     SegmentedChoice(
@@ -408,17 +473,18 @@ fun TransactionEditorDialog(
                 }
 
                 // ---- 标签 --------------------------------------------------
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
                     value = tagsText,
                     onValueChange = { tagsText = it.take(80) },
                     label = { Text("标签（用逗号分隔）") },
                     placeholder = { Text("出差, 报销, 聚会") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (tags.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         tags.take(4).forEach { tag ->
                             TagPill(tag = tag)
@@ -427,13 +493,14 @@ fun TransactionEditorDialog(
                 }
 
                 // ---- 备注 --------------------------------------------------
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it.take(120) },
                     label = { Text("备注（可选）") },
                     singleLine = false,
                     maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -451,57 +518,42 @@ fun TransactionEditorDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSave(
-                        initial?.id,
-                        amountCents,
-                        type,
-                        selectedCategoryId,
-                        merchant,
-                        channel,
-                        note,
-                        ledgerId,
-                        accountId,
-                        if (isTransfer) toAccountId else null,
-                        tags,
-                        reimbursement
-                    )
-                },
-                enabled = canSave
-            ) {
-                Text(if (isEditing) "保存修改" else "保存")
-            }
-        },
-        dismissButton = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isEditing && initial != null) {
-                    TextButton(
+
+                // ---- 底部操作 ----------------------------------------------
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
                         onClick = {
-                            onDelete(initial.id)
-                            onDismiss()
-                        }
+                            onSave(
+                                initial?.id,
+                                amountCents,
+                                type,
+                                selectedCategoryId,
+                                merchant,
+                                channel,
+                                note,
+                                ledgerId,
+                                accountId,
+                                if (isTransfer) toAccountId else null,
+                                tags,
+                                reimbursement
+                            )
+                        },
+                        enabled = canSave,
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "删除",
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
+                        Text(if (isEditing) "保存修改" else "保存")
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
             }
         }
-    )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -610,11 +662,16 @@ private fun OptionTile(
 ) {
     Surface(
         modifier = modifier.clickable { onClick() },
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (selected) {
-            accent.copy(alpha = 0.16f)
+            accent.copy(alpha = 0.14f)
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        },
+        border = if (selected) {
+            BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
     ) {
         Text(
@@ -634,7 +691,8 @@ private fun OptionTile(
 private fun TagPill(tag: String) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
     ) {
         Text(
             text = "#$tag",

@@ -1,5 +1,6 @@
 package com.autoledger.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,7 +32,6 @@ import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -46,8 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -58,12 +59,10 @@ import com.autoledger.app.model.AccountType
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.ui.MainUiState
 import com.autoledger.app.ui.components.EmptyState
-import com.autoledger.app.ui.components.SectionCard
 import com.autoledger.app.ui.components.colorFromHex
 import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.components.formatCentsGrouped
 import com.autoledger.app.ui.components.formatShortDate
-import com.autoledger.app.ui.theme.EmeraldDark
 import com.autoledger.app.ui.theme.IncomeGreen
 import com.autoledger.app.ui.theme.WarmAccent
 import kotlin.math.roundToLong
@@ -224,116 +223,119 @@ fun AssetsScreen(
 // 净资产 hero
 // ---------------------------------------------------------------------------
 
+/** Tabular figures: every numeral on this screen is a ledger figure and must line up. */
+private fun TextStyle.tnum(): TextStyle = copy(fontFeatureSettings = "tnum")
+
 @Composable
 private fun NetWorthHero(
     state: MainUiState,
     onAddAccount: () -> Unit,
     onTransfer: () -> Unit
 ) {
-    val gradient = Brush.linearGradient(
-        colors = listOf(MaterialTheme.colorScheme.primary, EmeraldDark)
-    )
+    val gradient = Brush.linearGradient(listOf(Color(0xFF132624), Color(0xFF1D423E)))
     val onCard = Color.White
+    val gold = Color(0xFFF5C26B)
     val net = state.netWorthCents
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(gradient)
-            .padding(20.dp)
+            .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
-        Column {
+        Text(
+            text = "净资产 (CNY)",
+            style = MaterialTheme.typography.labelLarge,
+            color = gold
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = "净资产",
-                style = MaterialTheme.typography.labelLarge,
-                color = onCard.copy(alpha = 0.82f)
+                text = "¥",
+                style = MaterialTheme.typography.titleMedium.tnum(),
+                color = onCard.copy(alpha = 0.90f),
+                modifier = Modifier.padding(bottom = 4.dp)
             )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = "¥",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = onCard.copy(alpha = 0.9f),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = formatCentsGrouped(net),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = onCard,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (net < 0L) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "负债超过资产，注意还款节奏",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = onCard.copy(alpha = 0.85f)
-                )
-            }
+            Spacer(Modifier.width(3.dp))
+            Text(
+                text = formatCentsGrouped(net),
+                style = MaterialTheme.typography.displaySmall.tnum(),
+                fontWeight = FontWeight.Bold,
+                color = onCard,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (net < 0L) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "负债超过资产，注意还款节奏",
+                style = MaterialTheme.typography.labelSmall,
+                color = gold.copy(alpha = 0.85f)
+            )
+        }
 
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                HeroMetric(
-                    label = "总资产",
-                    value = "¥" + formatCentsGrouped(state.totalAssetsCents),
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(28.dp)
-                        .background(onCard.copy(alpha = 0.24f))
-                )
-                Spacer(Modifier.width(16.dp))
-                HeroMetric(
-                    label = "总负债",
-                    value = "¥" + formatCentsGrouped(state.totalLiabilitiesCents),
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HeroSubPanel(
+                label = "总资产",
+                value = "¥" + formatCentsGrouped(state.totalAssetsCents),
+                modifier = Modifier.weight(1f)
+            )
+            HeroSubPanel(
+                label = "总负债",
+                value = "¥" + formatCentsGrouped(state.totalLiabilitiesCents),
+                modifier = Modifier.weight(1f)
+            )
+        }
 
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HeroAction(
-                    icon = Icons.Rounded.Add,
-                    label = "新增账户",
-                    onClick = onAddAccount,
-                    modifier = Modifier.weight(1f)
-                )
-                HeroAction(
-                    icon = Icons.Rounded.SwapHoriz,
-                    label = "账户转账",
-                    onClick = onTransfer,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HeroAction(
+                icon = Icons.Rounded.Add,
+                label = "新增账户",
+                onClick = onAddAccount,
+                modifier = Modifier.weight(1f)
+            )
+            HeroAction(
+                icon = Icons.Rounded.SwapHoriz,
+                label = "账户间转账",
+                onClick = onTransfer,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
 
+/** Translucent sub-panel inside the hero for 总资产 / 总负债. */
 @Composable
-private fun HeroMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.8f)
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+private fun HeroSubPanel(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.10f)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.72f)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.tnum(),
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -346,21 +348,28 @@ private fun HeroAction(
 ) {
     Surface(
         modifier = modifier.clickable { onClick() },
-        shape = RoundedCornerShape(14.dp),
-        color = Color.White.copy(alpha = 0.16f)
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.14f)
     ) {
         Row(
-            modifier = Modifier.padding(vertical = 10.dp),
+            modifier = Modifier.padding(vertical = 11.dp, horizontal = 14.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .background(Color(0xFFF5C26B).copy(alpha = 0.22f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color(0xFFF5C26B),
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -413,14 +422,15 @@ private fun AccountCard(account: Account, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onClick() }
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -468,7 +478,7 @@ private fun AccountCard(account: Account, onClick: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = "¥" + formatCentsGrouped(account.balanceCents),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.tnum(),
                     fontWeight = FontWeight.Bold,
                     color = if (isLiability) WarmAccent else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
@@ -477,22 +487,29 @@ private fun AccountCard(account: Account, onClick: () -> Unit) {
 
             if (isLiability && limit > 0L) {
                 Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { usedRatio },
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = if (usedRatio >= 0.9f) MaterialTheme.colorScheme.error else WarmAccent,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round
-                )
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(usedRatio)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(
+                                if (usedRatio >= 0.9f) MaterialTheme.colorScheme.error else WarmAccent
+                            )
+                    )
+                }
                 Spacer(Modifier.height(5.dp))
                 val remaining = (limit - account.balanceCents).coerceAtLeast(0L)
                 Text(
                     text = "已用 ¥${formatCentsGrouped(account.balanceCents)} / 额度 " +
                         "¥${formatCentsGrouped(limit)} · 剩余 ¥${formatCentsGrouped(remaining)}",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.tnum(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -510,11 +527,28 @@ private fun ReimbursementCard(
     totalCents: Long,
     onMarkReimbursed: (Long) -> Unit
 ) {
-    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-        SectionCard(
-            title = "待报销",
-            subtitle = "${transactions.size} 笔 · 合计 ¥${formatCentsGrouped(totalCents)}"
-        ) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, WarmAccent.copy(alpha = 0.28f))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Text(
+                text = "待报销",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "${transactions.size} 笔 · 合计 ¥${formatCentsGrouped(totalCents)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
             transactions.take(6).forEach { transaction ->
                 Row(
                     modifier = Modifier
@@ -541,22 +575,22 @@ private fun ReimbursementCard(
                     }
                     Text(
                         text = "¥" + formatCents(transaction.amountCents),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.tnum(),
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = IncomeGreen.copy(alpha = 0.12f),
                         modifier = Modifier.clickable { onMarkReimbursed(transaction.id) }
                     ) {
                         Text(
-                            text = "已报销",
+                            text = "核销已报销",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = IncomeGreen,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }
