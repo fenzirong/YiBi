@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.2.0)'
+        description: 'Release tag (e.g. v1.3.0)'
         required: true
-        default: 'v1.2.0'
+        default: 'v1.3.0'
 
 permissions:
   contents: write
@@ -83,7 +83,17 @@ jobs:
           **下载地址**：见下方 Assets 中的 YiBi-RELEASE_TAG_PLACEHOLDER.apk
           EOF
           sed -i "s/RELEASE_TAG_PLACEHOLDER/${RELEASE_TAG}/g" /tmp/release-notes.md
-          gh release create "${RELEASE_TAG}" \
-            "YiBi-${RELEASE_TAG}.apk" \
-            --title "一笔 YiBi ${RELEASE_TAG} — 东方极简美学图标与全套 UI 重塑" \
-            --notes-file /tmp/release-notes.md
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists - updating asset and notes."
+            gh release upload "${RELEASE_TAG}" \
+              "YiBi-${RELEASE_TAG}.apk" \
+              --clobber
+            gh release edit "${RELEASE_TAG}" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 东方极简美学图标与全套 UI 重塑" \
+              --notes-file /tmp/release-notes.md
+          else
+            gh release create "${RELEASE_TAG}" \
+              "YiBi-${RELEASE_TAG}.apk" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 东方极简美学图标与全套 UI 重塑" \
+              --notes-file /tmp/release-notes.md
+          fi
