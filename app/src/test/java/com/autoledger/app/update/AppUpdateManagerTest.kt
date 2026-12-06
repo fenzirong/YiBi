@@ -138,8 +138,11 @@ class AppUpdateManagerTest {
 
     @Test
     fun `parseReleaseJson rejects payloads that are not releases`() {
+        // 空串 / 全空白在碰 org.json 之前就 return null，任何环境都必须成立
         assertNull(manager.parseReleaseJson("", deviceAbis))
         assertNull(manager.parseReleaseJson("   ", deviceAbis))
+        // 非法 JSON 要走到 JSONObject 构造，纯 JVM 单测里 org.json 是 Android stub，需先确认可用
+        assumeTrue("纯 JVM 单测里 org.json 是 Android stub", orgJsonAvailable())
         assertNull(manager.parseReleaseJson("not-json-at-all", deviceAbis))
     }
 

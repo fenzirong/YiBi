@@ -130,11 +130,12 @@ class ReceiptOcrRecognizer {
                 val tileHeight = minOf(TILE_HEIGHT, height - top)
                 if (tileHeight <= 0) break
                 val rect = Rect(0, top, width, top + tileHeight)
-                val tile = try {
+                val decoded = try {
                     decoder.decodeRegion(rect, tileOptions)
                 } catch (e: Exception) {
                     null
-                } ?: break
+                }
+                val tile = decoded ?: break
 
                 val tileText = try {
                     recognizerHolder.value
