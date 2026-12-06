@@ -64,7 +64,6 @@ import com.autoledger.app.ui.MainViewModel
 import com.autoledger.app.ui.components.BatchReceiptConfirmDialog
 import com.autoledger.app.ui.components.QuickRecordDialog
 import com.autoledger.app.ui.components.TransactionEditorDialog
-import com.autoledger.app.ui.components.UpdateDialog
 import com.autoledger.app.ui.screens.AssetsScreen
 import com.autoledger.app.ui.screens.BillsScreen
 import com.autoledger.app.ui.screens.RulesScreen
@@ -177,11 +176,6 @@ private fun AutoLedgerRoot(
     var editorVisible by rememberSaveable { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<Transaction?>(null) }
     var quickRecordVisible by rememberSaveable { mutableStateOf(false) }
-
-    // 首次进入时静默检查一次更新：失败只会静默回到 Idle，不弹任何东西。
-    LaunchedEffect(Unit) {
-        viewModel.checkForUpdates(silent = true)
-    }
 
     // Zero-permission system Photo Picker for payment screenshot OCR.
     val pickReceiptLauncher = rememberLauncherForActivityResult(
@@ -422,8 +416,7 @@ private fun AutoLedgerRoot(
                             quickRecordVisible = true
                         },
                         onPickReceiptImage = launchReceiptPicker,
-                        onTestDeepLink = viewModel::handleDeepLink,
-                        onCheckUpdates = { viewModel.checkForUpdates(silent = false) }
+                        onTestDeepLink = viewModel::handleDeepLink
                     )
                 }
             }
@@ -500,19 +493,4 @@ private fun AutoLedgerRoot(
             onDismiss = viewModel::dismissBatchDrafts
         )
     }
-
-    // 应用内更新：Idle / Checking / UpToDate / Error 时 UpdateDialog 自己不渲染。
-    UpdateDialog(
-        updateState = state.updateState,
-        onDownloadAndInstall = { release ->
-            viewModel.downloadAndInstallUpdate(context, release)
-        },
-        onInstallReady = { apkPath ->
-            viewModel.installDownloadedUpdate(context, apkPath)
-        },
-        onOpenBrowser = { url ->
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        },
-        onDismiss = viewModel::dismissUpdateDialog
-    )
 }

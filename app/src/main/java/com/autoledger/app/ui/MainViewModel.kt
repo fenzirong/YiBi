@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.autoledger.app.BuildConfig
 import com.autoledger.app.classifier.ClassificationResult
 import com.autoledger.app.di.AppContainer
 import com.autoledger.app.model.Account
@@ -33,15 +32,12 @@ import com.autoledger.app.model.TransactionType
 import com.autoledger.app.parser.NaturalLanguageBillParser
 import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.components.formatCentsGrouped
-import com.autoledger.app.update.ReleaseInfo
-import com.autoledger.app.update.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Calendar
@@ -102,7 +98,7 @@ data class MainUiState(
     val isOcrProcessing: Boolean = false,
     /** 「一句话速记」的实时解析预览：边打字边显示金额 / 分类 / 解析失败原因。 */
     val quickTextPreview: QuickRecordPreview? = null,
-    // ---- v1.4.0：长截图批量识别 + 应用内自动更新 ----------------------------
+    // ---- v1.4.0：长截图批量识别 --------------------------------------------
     /**
      * 长截图一次识别出的多笔待入账草稿（全部 `id = 0L`）。
      *
@@ -110,14 +106,7 @@ data class MainUiState(
      * [MainViewModel.commitBatchTransactions]，放弃则走 [MainViewModel.dismissBatchDrafts]。
      * 单笔截图不会写这里 —— 它走 [pendingEditorDraft] 的老路径。
      */
-    val pendingBatchDrafts: List<Transaction> = emptyList(),
-    /**
-     * GitHub Releases 自动更新的当前状态。
-     *
-     * 只有 [UpdateState.Available] / [UpdateState.Downloading] / [UpdateState.ReadyToInstall]
-     * 会弹窗，其余状态静默（见 `ui/components/UpdateDialog.kt`）。
-     */
-    val updateState: UpdateState = UpdateState.Idle
+    val pendingBatchDrafts: List<Transaction> = emptyList()
 ) {
     val monthBalanceCents: Long get() = monthIncomeCents - monthExpenseCents
 
@@ -241,7 +230,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val receiptOcrRecognizer = container.receiptOcrRecognizer
     private val receiptTextParser = container.receiptTextParser
     private val dedupEngine = container.dedupEngine
-    private val appUpdateManager = container.appUpdateManager
 
     /** Search text / book / channel / type / account / reimbursement / tag, in one object. */
     private val transactionFilter = MutableStateFlow(TransactionFilter())
@@ -259,8 +247,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val pendingEditorDraft = MutableStateFlow<Transaction?>(null)
     /** 长截图一次识别出的多笔草稿；`emptyList()` 表示没有待确认的批量账单。 */
     private val pendingBatchDrafts = MutableStateFlow<List<Transaction>>(emptyList())
-    /** GitHub Releases 自动更新状态机。 */
-    private val updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
 
     // ---- raw repository snapshots ------------------------------------------
 
@@ -291,8 +277,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private data class TransientUi(
         val simulation: ParseSimulationResult?,
         val simulating: Boolean,
-        val snackbar: String?,
-        val updateState: UpdateState
+        val snackbar: String?
     )
 
     /**
@@ -341,10 +326,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val transientFlow = combine(
         simulation,
         simulating,
-        snackbar,
-        updateState
-    ) { sim, busy, message, update ->
-        TransientUi(sim, busy, message, update)
+        snackbar
+    ) { sim, busy, message ->
+        TransientUi(sim, busy, message)
     }
 
     private val quickCaptureFlow = combine(
@@ -415,8 +399,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             pendingEditorDraft = quick.pendingDraft,
             isOcrProcessing = quick.ocrProcessing,
             quickTextPreview = quick.preview,
-            pendingBatchDrafts = quick.batchDrafts,
-            updateState = transient.updateState
+            pendingBatchDrafts = quick.batchDrafts
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1212,102 +1195,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     /** 关掉批量面板并丢弃全部草稿（不写库）。 */
     fun dismissBatchDrafts() {
         pendingBatchDrafts.value = emptyList()
-    }
-
-    // ---- v1.4.0：应用内自动更新 --------------------------------------------
-
-    /**
-     * 检查 GitHub 上有没有更新的版本。
-     *
-     * @param silent `true` 表示后台静默检查：出错只把状态收回 [UpdateState.Idle]，不弹提示，
-     *   用户也不会被"检查更新失败"打扰。
-     */
-    fun checkForUpdates(silent: Boolean = false) {
-        if (updateState.value is UpdateState.Checking) return
-        if (updateState.value is UpdateState.Downloading) return
-        viewModelScope.launch {
-            updateState.value = UpdateState.Checking
-            val result = appUpdateManager.checkLatestRelease()
-            val release = result.getOrNull()
-            when {
-                result.isFailure -> {
-                    val message = result.exceptionOrNull()?.message
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "检查更新失败，请稍后重试"
-                    updateState.value = if (silent) UpdateState.Idle else UpdateState.Error(message)
-                }
-
-                release != null -> updateState.value = UpdateState.Available(release)
-
-                else -> {
-                    updateState.value = UpdateState.UpToDate
-                    if (!silent) {
-                        snackbar.value = "当前已是最新版本 v${BuildConfig.VERSION_NAME}"
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * 下载 [release] 的 APK，下载完成后主动尝试唤起系统安装器。
-     *
-     * 没有「安装未知应用」权限时先跳到授权页，并把状态置成 [UpdateState.Error] 提示用户；
-     * 授权回来后点弹窗里的「立即安装」即可走 [installDownloadedUpdate]。
-     */
-    fun downloadAndInstallUpdate(context: Context, release: ReleaseInfo) {
-        if (updateState.value is UpdateState.Downloading) return
-        if (release.apkDownloadUrl.isNullOrBlank()) {
-            updateState.value =
-                UpdateState.Error("该版本没有可下载的安装包，请用「浏览器下载」打开发布页")
-            return
-        }
-        if (!appUpdateManager.canInstallPackages(context)) {
-            appUpdateManager.openInstallUnknownAppsSettings(context)
-            updateState.value =
-                UpdateState.Error("请先允许「一笔」安装未知来源应用，回来后再点「立即安装」")
-            return
-        }
-        viewModelScope.launch {
-            updateState.value = UpdateState.Downloading(release, 0f)
-            val result = appUpdateManager.downloadApk(context, release) { progress ->
-                updateState.value = UpdateState.Downloading(release, progress.coerceIn(0f, 1f))
-            }
-            val apkFile = result.getOrNull()
-            if (apkFile == null) {
-                val message = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
-                    ?: "下载安装包失败，请稍后重试"
-                updateState.value = UpdateState.Error(message)
-                return@launch
-            }
-            updateState.value = UpdateState.ReadyToInstall(release, apkFile.absolutePath)
-            if (!appUpdateManager.installApk(context, apkFile)) {
-                snackbar.value = "安装包已下载，请点「立即安装」完成升级"
-            }
-        }
-    }
-
-    /** 安装已经下载好的 APK（用户从授权页返回后再点一次「立即安装」）。 */
-    fun installDownloadedUpdate(context: Context, apkPath: String) {
-        val apkFile = File(apkPath)
-        if (!apkFile.exists() || apkFile.length() <= 0L) {
-            updateState.value = UpdateState.Error("安装包不存在或已损坏，请重新下载")
-            return
-        }
-        if (!appUpdateManager.canInstallPackages(context)) {
-            appUpdateManager.openInstallUnknownAppsSettings(context)
-            snackbar.value = "请允许「一笔」安装未知来源应用后再试"
-            return
-        }
-        if (!appUpdateManager.installApk(context, apkFile)) {
-            updateState.value =
-                UpdateState.Error("无法唤起系统安装器，请用「浏览器下载」手动安装")
-        }
-    }
-
-    /** 关掉更新弹窗；在用户手动再检查之前不再打扰。 */
-    fun dismissUpdateDialog() {
-        updateState.value = UpdateState.Idle
     }
 
     /** 批量入账去重：命中既有记录时返回它，否则 `null`。 */

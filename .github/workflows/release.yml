@@ -70,8 +70,8 @@ jobs:
           > 老款 32 位安卓手机请下载：\`YiBi-${RELEASE_TAG}-armeabi-v7a.apk\`（**${ARM32_SIZE}**）
 
           ### 🚀 本次核心升级（${RELEASE_TAG}）
-          1. **安装包与应用体积大幅瘦身**：开启 R8 代码与图标树摇压缩、资源裁剪（仅保留中英语言）、ABI 分包与 Native 库压缩打包，体积从 60+ MB 锐减至 **${ARM64_SIZE}**。
-          2. **应用内自动更新**：启动自动检测 GitHub 最新 Release（零三方网络库），支持版本对比、按设备架构自动匹配最轻安装包、内置进度条下载与一键唤起系统安装；设置页支持随时手动检查更新。
+          1. **100% 纯离线零网络权限**：彻底移除应用内自动更新及全部联网权限（并通过 `tools:node="remove"` 拦截任何三方依赖注入 `INTERNET` / `ACCESS_NETWORK_STATE` 权限），物理级保障账单隐私绝不上传。
+          2. **安装包与应用体积大幅瘦身**：开启 R8 代码与图标树摇压缩、资源裁剪（仅保留中英语言）、ABI 分包与 Native 库压缩打包，体积锐减至 **${ARM64_SIZE}**。
           3. **长截图多笔账单识别**：离线 OCR 新增超长截图智能重叠切片识别，自动拆分微信/支付宝账单列表长图中的多笔交易，并弹出「批量账单确认」弹窗一键勾选批量入账。
           4. **订单日期自动录入**：OCR 截图（含长截图日期分组标题继承）、银行短信、支付通知与一句话速记全面支持自动提取订单真实交易日期与时间；编辑账单时也可直观查看与修改日期。
           EOF
@@ -82,12 +82,12 @@ jobs:
               "YiBi-${RELEASE_TAG}-armeabi-v7a.apk" \
               --clobber
             gh release edit "${RELEASE_TAG}" \
-              --title "一笔 YiBi ${RELEASE_TAG} — 体积瘦身、自动更新、长截图多单识别与订单日期录入" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 100% 纯离线无网络权限、体积瘦身与长截图多单识别" \
               --notes-file /tmp/release-notes.md
           else
             gh release create "${RELEASE_TAG}" \
               "YiBi-${RELEASE_TAG}-arm64-v8a.apk" \
               "YiBi-${RELEASE_TAG}-armeabi-v7a.apk" \
-              --title "一笔 YiBi ${RELEASE_TAG} — 体积瘦身、自动更新、长截图多单识别与订单日期录入" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 100% 纯离线无网络权限、体积瘦身与长截图多单识别" \
               --notes-file /tmp/release-notes.md
           fi

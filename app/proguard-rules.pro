@@ -81,7 +81,6 @@
 -keep class com.autoledger.app.MainActivity { *; }
 -keep class com.autoledger.app.capture.** { *; }
 -keep class com.autoledger.app.quick.** { *; }
--keep class com.autoledger.app.update.** { *; }
 
 # ML Kit Chinese text recognition & DataStore
 -keep class com.google.mlkit.** { *; }

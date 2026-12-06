@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -95,7 +93,6 @@ import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.theme.ExpenseRed
 import com.autoledger.app.ui.theme.IncomeGreen
 import com.autoledger.app.ui.theme.WarmAccent
-import com.autoledger.app.update.UpdateState
 import java.nio.charset.Charset
 import kotlin.math.roundToLong
 
@@ -191,7 +188,6 @@ fun SettingsScreen(
     onOpenQuickRecord: () -> Unit = {},
     onPickReceiptImage: () -> Unit = {},
     onTestDeepLink: (String) -> Unit = {},
-    onCheckUpdates: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -484,12 +480,8 @@ fun SettingsScreen(
         }
 
         item {
-            UpdateCard(updateState = state.updateState, onCheckUpdates = onCheckUpdates)
-        }
-
-        item {
             Text(
-                text = "一笔一划 · 纯本地零广告自动记账 · 所有账单仅保存在本机数据库",
+                text = "一笔一划 · 纯本地零网络零广告自动记账 · 所有账单仅保存在本机数据库",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -537,7 +529,7 @@ private fun BrandHeader(transactionCount: Int) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "一笔一划 · 纯本地零广告自动记账",
+                    text = "一笔一划 · 纯本地零网络零广告自动记账",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.86f)
                 )
@@ -1395,157 +1387,6 @@ private fun ActionRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-            )
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// In-app update
-// ---------------------------------------------------------------------------
-
-/**
- * 「检查应用更新」行。
- *
- * 版本号直接取自 BuildConfig，状态文案映射 MainViewModel 的 UpdateState ——
- * 检查中 / 发现新版本 / 已是最新 都能在这一行里一眼看到，不必先弹窗。
- */
-@Composable
-private fun UpdateCard(updateState: UpdateState, onCheckUpdates: () -> Unit) {
-    val checking = updateState is UpdateState.Checking
-    val statusText: String
-    val statusTint: Color
-    when (updateState) {
-        is UpdateState.Checking -> {
-            statusText = "正在检查..."
-            statusTint = WarmAccent
-        }
-
-        is UpdateState.Available -> {
-            statusText = "发现新版本 ${updateState.release.tagName}"
-            statusTint = IncomeGreen
-        }
-
-        is UpdateState.UpToDate -> {
-            statusText = "已是最新版本"
-            statusTint = IncomeGreen
-        }
-
-        is UpdateState.Downloading -> {
-            statusText = "正在下载更新包…"
-            statusTint = WarmAccent
-        }
-
-        is UpdateState.ReadyToInstall -> {
-            statusText = "安装包已就绪"
-            statusTint = IncomeGreen
-        }
-
-        is UpdateState.Error -> {
-            statusText = updateState.message
-            statusTint = ExpenseRed
-        }
-
-        else -> {
-            statusText = "当前版本 v${BuildConfig.VERSION_NAME}"
-            statusTint = MaterialTheme.colorScheme.onSurfaceVariant
-        }
-    }
-
-    SettingsCard(
-        title = "应用更新",
-        subtitle = "自动检查新版本，下载与安装都不用跳浏览器"
-    ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            border = BorderStroke(1.dp, settingsHairline()),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = !checking) { onCheckUpdates() }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                            shape = CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SystemUpdateAlt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "检查应用更新",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "当前版本 v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelSmall
-                            .copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = statusTint.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, statusTint.copy(alpha = 0.28f))
-                ) {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = statusTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .widthIn(max = 150.dp)
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(onClick = onCheckUpdates, enabled = !checking) {
-                Icon(
-                    imageVector = Icons.Rounded.SystemUpdateAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(if (checking) "正在检查..." else "立即检查")
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = if (updateState is UpdateState.Available) {
-                    "有新版本可用，检查后弹出更新说明"
-                } else {
-                    "仅从官方 Release 下载，校验签名后才安装"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
             )
         }
     }
