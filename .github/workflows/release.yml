@@ -34,8 +34,11 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest
+
+      - name: Build Shrunk Release APKs (R8 + ABI Splits)
+        run: gradle assembleRelease
 
       - name: Determine release tag
         id: tag
@@ -46,63 +49,45 @@ jobs:
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Rename APK
+      - name: Prepare Release APKs
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "YiBi-${{ steps.tag.outputs.tag }}.apk"
-          ls -lh "YiBi-${{ steps.tag.outputs.tag }}.apk"
+          TAG="${{ steps.tag.outputs.tag }}"
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "YiBi-${TAG}-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "YiBi-${TAG}-armeabi-v7a.apk"
+          ls -lh "YiBi-${TAG}-"*.apk
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          cat > /tmp/release-notes.md << 'EOF'
-          ## 一笔 YiBi RELEASE_TAG_PLACEHOLDER
+          ARM64_SIZE=$(du -h "YiBi-${RELEASE_TAG}-arm64-v8a.apk" | cut -f1)
+          ARM32_SIZE=$(du -h "YiBi-${RELEASE_TAG}-armeabi-v7a.apk" | cut -f1)
+          cat > /tmp/release-notes.md << EOF
+          ## 一笔 YiBi ${RELEASE_TAG}
 
-          > 版本：**RELEASE_TAG_PLACEHOLDER** ｜ 产物：`YiBi-RELEASE_TAG_PLACEHOLDER.apk`（Debug 签名，下载后直接安装）
+          > **推荐下载**：\`YiBi-${RELEASE_TAG}-arm64-v8a.apk\`（**${ARM64_SIZE}**，适配绝大多数现代 64 位安卓手机）
+          > 老款 32 位安卓手机请下载：\`YiBi-${RELEASE_TAG}-armeabi-v7a.apk\`（**${ARM32_SIZE}**）
 
-          ### 📦 本次发布
-          - 发布流水线幂等化：同一 tag 重复触发不再失败，改为覆盖资产并刷新说明
-          - GitHub Actions 依赖升级：`checkout@v7` / `setup-java@v6` / `setup-gradle@v6` / `upload-artifact@v7`（Node 24 运行时，消除 Node 20 弃用告警）
-
-          ### 🎨 自 v1.2.0 起的累计更新
-
-          #### 全新品牌自适应图标
-          - 玉青渐变底板 + 书法「一」字笔锋 + 香槟金印章点
-          - Android 13+ 单色主题图标（monochrome icon）支持
-
-          #### 全新设计系统
-          - 「宣纸玉青（浅色）/ 曜石翠墨（深色）」双主题色彩体系
-          - 全应用等宽数字排版（tnum），金额对齐整齐美观
-          - 20dp 细腻微描边卡片体系，视觉层次更清晰
-
-          #### 升级版数据可视化
-          - Canvas 环形分类图：圆角端帽 + 扇区间隙，精致细腻
-          - 渐变趋势柱状图，数据展示更直观
-
-          #### 5 大主界面全面视觉重塑
-          - **明细页**：玉青主卡设计，收支一览无余
-          - **资产页**：曜石净资产卡，财富全景掌握
-          - **统计页**：仪表盘式数据面板
-          - **规则页**：分段式布局，清晰易用
-          - **设置页**：零权限中心，极简纯粹
-          - 速记/编辑弹窗全面视觉升级
-
-          ---
-          **下载地址**：见下方 Assets 中的 `YiBi-RELEASE_TAG_PLACEHOLDER.apk`
+          ### 🚀 本次核心升级（${RELEASE_TAG}）
+          1. **安装包与应用体积大幅瘦身**：开启 R8 代码与图标树摇压缩、资源裁剪（仅保留中英语言）、ABI 分包与 Native 库压缩打包，体积从 60+ MB 锐减至 **${ARM64_SIZE}**。
+          2. **应用内自动更新**：启动自动检测 GitHub 最新 Release（零三方网络库），支持版本对比、按设备架构自动匹配最轻安装包、内置进度条下载与一键唤起系统安装；设置页支持随时手动检查更新。
+          3. **长截图多笔账单识别**：离线 OCR 新增超长截图智能重叠切片识别，自动拆分微信/支付宝账单列表长图中的多笔交易，并弹出「批量账单确认」弹窗一键勾选批量入账。
+          4. **订单日期自动录入**：OCR 截图（含长截图日期分组标题继承）、银行短信、支付通知与一句话速记全面支持自动提取订单真实交易日期与时间；编辑账单时也可直观查看与修改日期。
           EOF
-          sed -i "s/RELEASE_TAG_PLACEHOLDER/${RELEASE_TAG}/g" /tmp/release-notes.md
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "Release ${RELEASE_TAG} already exists - updating asset and notes."
+            echo "Release ${RELEASE_TAG} already exists - updating assets and notes."
             gh release upload "${RELEASE_TAG}" \
-              "YiBi-${RELEASE_TAG}.apk" \
+              "YiBi-${RELEASE_TAG}-arm64-v8a.apk" \
+              "YiBi-${RELEASE_TAG}-armeabi-v7a.apk" \
               --clobber
             gh release edit "${RELEASE_TAG}" \
-              --title "一笔 YiBi ${RELEASE_TAG} — 东方极简美学图标与全套 UI 重塑" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 体积瘦身、自动更新、长截图多单识别与订单日期录入" \
               --notes-file /tmp/release-notes.md
           else
             gh release create "${RELEASE_TAG}" \
-              "YiBi-${RELEASE_TAG}.apk" \
-              --title "一笔 YiBi ${RELEASE_TAG} — 东方极简美学图标与全套 UI 重塑" \
+              "YiBi-${RELEASE_TAG}-arm64-v8a.apk" \
+              "YiBi-${RELEASE_TAG}-armeabi-v7a.apk" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 体积瘦身、自动更新、长截图多单识别与订单日期录入" \
               --notes-file /tmp/release-notes.md
           fi

@@ -23,6 +23,12 @@ data class ParseAttempt(
  * 「支付宝」转账，所以按「专用 -> 通用」排列，先到先得。任一解析器内部抛异常都会被吞掉并
  * 继续尝试下一个，保证通知监听线程不会因为一条脏数据挂掉。
  *
+ * 命中解析器之后还有一步「时间纠偏」：微信/支付宝/银行文案里经常自带真实的交易时间
+ * （`您尾号8848卡12月04日18:22消费35.80元`），而 [RawPaymentEvent.timestamp] 只是**收到通知**
+ * 的时刻，延迟推送、锁屏积压、手动补录都会让它偏出去。所以命中后统一用
+ * [OrderDateParser.extractTimestamp] 从 `title + content` 里再抠一次；抠到就覆盖时间戳，
+ * 抠不到（文案里没有日期）就保持原样。
+ *
  * 无状态、线程安全。
  */
 class BillParserEngine(parsers: List<BillParser>) {
@@ -50,10 +56,24 @@ class BillParserEngine(parsers: List<BillParser>) {
                 null
             }
             if (bill != null && bill.amountCents > 0L) {
-                return ParseAttempt(bill = bill)
+                return ParseAttempt(bill = withOrderTimestamp(bill, event))
             }
         }
         return ParseAttempt(filteredReason = REASON_NO_MATCH)
+    }
+
+    /**
+     * 用文案里的真实交易时间覆盖「收到通知的时间」。
+     *
+     * 文案里没有可信日期时原样返回，绝不让一次失败的日期解析影响已经成功的账单解析。
+     */
+    private fun withOrderTimestamp(bill: ParsedBill, event: RawPaymentEvent): ParsedBill {
+        val extracted = try {
+            OrderDateParser.extractTimestamp(event.title + "\n" + event.content, event.timestamp)
+        } catch (e: Exception) {
+            null
+        }
+        return if (extracted == null) bill else bill.copy(timestamp = extracted)
     }
 
     companion object {

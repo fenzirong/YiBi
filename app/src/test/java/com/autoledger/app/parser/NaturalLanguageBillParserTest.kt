@@ -3,6 +3,8 @@ package com.autoledger.app.parser
 import com.autoledger.app.model.PaymentChannel
 import com.autoledger.app.model.ReimbursementStatus
 import com.autoledger.app.model.TransactionType
+import java.time.LocalDateTime
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -22,7 +24,25 @@ class NaturalLanguageBillParserTest {
     /** 固定基准时间，便于断言 `昨天`/`前天` 的偏移。 */
     private val fixedNow = 1_700_000_000_000L
 
+    /** 时区必须先于依赖它的属性初始化。 */
+    private val zone: ZoneId = ZoneId.systemDefault()
+
+    /** 显式日期用例的基准：2026-12-06 15:50:51。 */
+    private val winterNow: Long = millisOf(2026, 12, 6, 15, 50, 51)
+
     private val oneDay = 24L * 60L * 60L * 1000L
+
+    private fun millisOf(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int = 0
+    ): Long = LocalDateTime.of(year, month, day, hour, minute, second)
+        .atZone(zone)
+        .toInstant()
+        .toEpochMilli()
 
     // ------------------------------------------------------------------ 基础
 
@@ -149,6 +169,57 @@ class NaturalLanguageBillParserTest {
         assertEquals(1800L, draft.amountCents)
         assertEquals("速记账单", draft.merchant)
         assertEquals(PaymentChannel.WECHAT, draft.channel)
+    }
+
+    // ------------------------------------------------------------------ 显式日期
+
+    @Test
+    fun `explicit month day sets the timestamp and keeps the merchant clean`() {
+        val draft = parser.parse("12月3日 瑞幸咖啡 19.9 微信", winterNow)
+        assertNotNull("应解析出草稿", draft)
+        val parsed = requireNotNull(draft)
+
+        assertEquals(1990L, parsed.amountCents)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("瑞幸咖啡", parsed.merchant)
+        assertEquals(PaymentChannel.WECHAT, parsed.channel)
+        // 只写了日期，时:分沿用基准时间的 15:50
+        assertEquals(millisOf(2026, 12, 3, 15, 50), parsed.timestamp)
+    }
+
+    @Test
+    fun `explicit full date does not leak its year into the amount`() {
+        val draft = parser.parse("2026-11-28 买书 68", winterNow)
+        assertNotNull("应解析出草稿", draft)
+        val parsed = requireNotNull(draft)
+
+        // 不剔除日期片段的话，这里会解析成 2026.00 元
+        assertEquals(6800L, parsed.amountCents)
+        assertEquals("买书", parsed.merchant)
+        assertEquals(millisOf(2026, 11, 28, 15, 50), parsed.timestamp)
+    }
+
+    @Test
+    fun `explicit dash date with time sets the timestamp`() {
+        val draft = parser.parse("12-03 18:20 咖啡 25", winterNow)
+        assertNotNull("应解析出草稿", draft)
+        val parsed = requireNotNull(draft)
+
+        assertEquals(2500L, parsed.amountCents)
+        assertEquals("咖啡", parsed.merchant)
+        assertEquals(millisOf(2026, 12, 3, 18, 20), parsed.timestamp)
+    }
+
+    @Test
+    fun `relative day words keep the plain day shift without a date token`() {
+        val draft = parser.parse("昨天 星巴克 38", winterNow)
+        assertNotNull("应解析出草稿", draft)
+        val parsed = requireNotNull(draft)
+
+        assertEquals(3800L, parsed.amountCents)
+        assertEquals("星巴克", parsed.merchant)
+        // 老行为：整句按天回退，不重新算时:分
+        assertEquals(winterNow - oneDay, parsed.timestamp)
     }
 
     // ------------------------------------------------------------------ 反例

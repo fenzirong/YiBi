@@ -21,6 +21,12 @@ import com.autoledger.app.model.TransactionType
  *  - `昨天星巴克38元花呗`                 -> 3800 / 星巴克 / 支付宝 / accountHint=花呗 / -1 天
  *  - `前天聚餐 260 #聚餐`                 -> 26000 / 聚餐 / tag=聚餐 / -2 天
  *  - `午饭 25`                            -> 2500 / 午饭 / 手动记账
+ *  - `12月3日 瑞幸咖啡 19.9 微信`         -> 1990 / 瑞幸咖啡 / 微信 / 2026-12-03
+ *  - `2026-11-28 买书 68`                 -> 6800 / 买书 / 2026-11-28
+ *
+ * 显式日期（`12月3日`、`2026-11-28`、`12-03 18:20`）交给 [OrderDateParser] 解析，并把命中的
+ * 日期片段从文本里剔除：不剔除的话 `2026-11-28 买书 68` 的 `2026` 会被当成金额 2026.00 元。
+ * 相对日期（`今天/昨天/前天`）仍走原来的「按天回退」逻辑，行为与旧版本完全一致。
  *
  * 无状态、线程安全。
  */
@@ -55,16 +61,21 @@ class NaturalLanguageBillParser {
 
         val text = normalizeWidth(raw)
         val tags = findTags(text)
-        val reimbursement = detectReimbursement(text)
-        val dayShift = detectDayShift(text)
-        val type = detectType(text)
-        val channel = detectChannel(text)
-        val accountHint = detectAccountHint(text)
 
-        val amountHit = findAmount(removeTags(text, tags)) ?: return null
+        // 先摘显式日期：日期里的数字（2026、12、28）会被后面的裸数字金额规则误命中。
+        val dateHit = findExplicitDate(text, nowMillis)
+        val body = if (dateHit == null) text else removeRange(text, dateHit.start, dateHit.end)
+
+        val reimbursement = detectReimbursement(body)
+        val dayShift = detectDayShift(body)
+        val type = detectType(body)
+        val channel = detectChannel(body)
+        val accountHint = detectAccountHint(body)
+
+        val amountHit = findAmount(removeTags(body, tags)) ?: return null
         if (amountHit.cents <= 0L) return null
 
-        val merchant = extractMerchant(text, amountHit.literal, tags)
+        val merchant = extractMerchant(body, amountHit.literal, tags)
 
         return QuickDraft(
             amountCents = amountHit.cents,
@@ -74,7 +85,7 @@ class NaturalLanguageBillParser {
             accountHint = accountHint,
             tags = tags,
             reimbursementStatus = reimbursement,
-            timestamp = nowMillis - dayShift * MILLIS_PER_DAY,
+            timestamp = dateHit?.millis ?: (nowMillis - dayShift * MILLIS_PER_DAY),
             note = "",
             rawText = raw
         )
@@ -110,6 +121,32 @@ class NaturalLanguageBillParser {
         var s = text
         for (tag in tags) s = s.replace("#$tag", " ")
         return s
+    }
+
+    // ------------------------------------------------------------------ 显式日期
+
+    /** 显式日期命中：时间戳 + 在归一化文本里的下标范围（用来剔除日期片段）。 */
+    private data class DateHit(val millis: Long, val start: Int, val end: Int)
+
+    /**
+     * 找文本里的显式日期。
+     *
+     * 只处理「真正写了日期」的写法；`今天/昨天/前天` 继续走 [detectDayShift] 的按天回退，
+     * 保证老行为 100% 不变。
+     */
+    private fun findExplicitDate(text: String, nowMillis: Long): DateHit? {
+        for (pattern in DATE_TOKEN_PATTERNS) {
+            val match = pattern.find(text) ?: continue
+            val millis = OrderDateParser.extractTimestamp(match.value, nowMillis) ?: continue
+            return DateHit(millis, match.range.first, match.range.last + 1)
+        }
+        return null
+    }
+
+    /** 用空格替换文本中的一段，避免前后两段粘连成新词。 */
+    private fun removeRange(text: String, start: Int, end: Int): String {
+        if (start < 0 || end > text.length || start >= end) return text
+        return text.substring(0, start) + " " + text.substring(end)
     }
 
     // ------------------------------------------------------------------ 语义字段
@@ -210,6 +247,33 @@ class NaturalLanguageBillParser {
 
         private val WHITESPACE = Regex("\\s+")
         private val TAG_PATTERN = Regex("#([^\\s#,，。.;；:：!！?？、]+)")
+
+        // -------------------------------------------------------------- 显式日期片段
+
+        /**
+         * 显式日期片段：完整日期（可带时间） > 月日（可带时间） > 短横线或斜杠月日（可带时间）。
+         *
+         * 顺序即优先级：`2026-11-28` 必须先被完整日期吃掉，不能被短横线月日切成 `11-28`。
+         * 短横线形式额外要求日期后面是空白/标点，否则 `7-11便利店` 会被误判成日期。
+         */
+        private val DATE_TOKEN_PATTERNS: List<Regex> = listOf(
+            Regex(
+                "(?<![0-9])([0-9]{4})\\s*[-/.年]\\s*([0-9]{1,2})\\s*[-/.月]\\s*([0-9]{1,2})\\s*日?" +
+                    "(?:\\s*[0-9]{1,2}\\s*[:：时]\\s*[0-9]{1,2}" +
+                    "(?:\\s*[:：分]\\s*[0-9]{1,2})?)?"
+            ),
+            Regex(
+                "(?<![0-9年])([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?" +
+                    "(?:\\s*[0-9]{1,2}\\s*[:：时]\\s*[0-9]{1,2}" +
+                    "(?:\\s*[:：分]\\s*[0-9]{1,2})?)?"
+            ),
+            Regex(
+                "(?<![0-9\\-/.年])([0-9]{1,2})\\s*[-/]\\s*([0-9]{1,2})" +
+                    "(?=$|[\\s,，。；;:：时点分])" +
+                    "(?:\\s*,?\\s*[0-9]{1,2}\\s*[:：时]\\s*[0-9]{1,2}" +
+                    "(?:\\s*[:：分]\\s*[0-9]{1,2})?)?"
+            )
+        )
 
         // -------------------------------------------------------------- 金额模式
 

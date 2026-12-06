@@ -20,6 +20,7 @@ import com.autoledger.app.stats.CsvExporter
 import com.autoledger.app.stats.StatisticsCalculator
 import com.autoledger.app.transfer.BillCsvImporter
 import com.autoledger.app.transfer.JsonBackupManager
+import com.autoledger.app.update.AppUpdateManager
 
 /**
  * Hand-rolled dependency graph (this project does not use Hilt).
@@ -113,4 +114,14 @@ class AppContainer(context: Context) {
     val statisticsCalculator: StatisticsCalculator = StatisticsCalculator()
 
     val csvExporter: CsvExporter = CsvExporter()
+
+    // ---- 自动更新 ---------------------------------------------------------
+
+    /**
+     * GitHub Releases 自动更新（零新增依赖：JDK 的 `HttpURLConnection` + 平台 `org.json`）。
+     *
+     * 无状态、构造零副作用：不读磁盘、不发请求，真正的网络访问只在 UI 主动调用
+     * [AppUpdateManager.checkLatestRelease] 时发生。
+     */
+    val appUpdateManager: AppUpdateManager = AppUpdateManager()
 }

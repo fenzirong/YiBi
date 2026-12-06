@@ -80,6 +80,15 @@
 -keep class com.autoledger.app.AutoLedgerApp { *; }
 -keep class com.autoledger.app.MainActivity { *; }
 -keep class com.autoledger.app.capture.** { *; }
+-keep class com.autoledger.app.quick.** { *; }
+-keep class com.autoledger.app.update.** { *; }
+
+# ML Kit Chinese text recognition & DataStore
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-keep class androidx.datastore.** { *; }
+-dontwarn androidx.datastore.**
 
 # Service / receiver subclasses are instantiated by the framework by name.
 -keep public class * extends android.app.Service

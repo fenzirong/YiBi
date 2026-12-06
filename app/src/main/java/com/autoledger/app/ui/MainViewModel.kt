@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.autoledger.app.BuildConfig
 import com.autoledger.app.classifier.ClassificationResult
 import com.autoledger.app.di.AppContainer
 import com.autoledger.app.model.Account
@@ -32,12 +33,15 @@ import com.autoledger.app.model.TransactionType
 import com.autoledger.app.parser.NaturalLanguageBillParser
 import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.components.formatCentsGrouped
+import com.autoledger.app.update.ReleaseInfo
+import com.autoledger.app.update.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Calendar
@@ -97,7 +101,23 @@ data class MainUiState(
     /** OCR 正在跑（本地离线识别，通常 1~2 秒），UI 用它显示进度指示。 */
     val isOcrProcessing: Boolean = false,
     /** 「一句话速记」的实时解析预览：边打字边显示金额 / 分类 / 解析失败原因。 */
-    val quickTextPreview: QuickRecordPreview? = null
+    val quickTextPreview: QuickRecordPreview? = null,
+    // ---- v1.4.0：长截图批量识别 + 应用内自动更新 ----------------------------
+    /**
+     * 长截图一次识别出的多笔待入账草稿（全部 `id = 0L`）。
+     *
+     * 批量确认面板据此渲染勾选列表；用户确认后走
+     * [MainViewModel.commitBatchTransactions]，放弃则走 [MainViewModel.dismissBatchDrafts]。
+     * 单笔截图不会写这里 —— 它走 [pendingEditorDraft] 的老路径。
+     */
+    val pendingBatchDrafts: List<Transaction> = emptyList(),
+    /**
+     * GitHub Releases 自动更新的当前状态。
+     *
+     * 只有 [UpdateState.Available] / [UpdateState.Downloading] / [UpdateState.ReadyToInstall]
+     * 会弹窗，其余状态静默（见 `ui/components/UpdateDialog.kt`）。
+     */
+    val updateState: UpdateState = UpdateState.Idle
 ) {
     val monthBalanceCents: Long get() = monthIncomeCents - monthExpenseCents
 
@@ -220,6 +240,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val deepLinkParser = container.deepLinkParser
     private val receiptOcrRecognizer = container.receiptOcrRecognizer
     private val receiptTextParser = container.receiptTextParser
+    private val dedupEngine = container.dedupEngine
+    private val appUpdateManager = container.appUpdateManager
 
     /** Search text / book / channel / type / account / reimbursement / tag, in one object. */
     private val transactionFilter = MutableStateFlow(TransactionFilter())
@@ -235,6 +257,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val quickTextPreview = MutableStateFlow<QuickRecordPreview?>(null)
     private val ocrProcessing = MutableStateFlow(false)
     private val pendingEditorDraft = MutableStateFlow<Transaction?>(null)
+    /** 长截图一次识别出的多笔草稿；`emptyList()` 表示没有待确认的批量账单。 */
+    private val pendingBatchDrafts = MutableStateFlow<List<Transaction>>(emptyList())
+    /** GitHub Releases 自动更新状态机。 */
+    private val updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
 
     // ---- raw repository snapshots ------------------------------------------
 
@@ -265,14 +291,21 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private data class TransientUi(
         val simulation: ParseSimulationResult?,
         val simulating: Boolean,
-        val snackbar: String?
+        val snackbar: String?,
+        val updateState: UpdateState
     )
 
-    /** The three quick-capture streams, folded together so the top-level `combine` stays at 5 inputs. */
+    /**
+     * The quick-capture streams, folded together so the top-level `combine` stays at 5 inputs.
+     *
+     * v1.4.0 把长截图的批量草稿也并进这一组：它和单笔预填是同一类「待确认 UI」，分开做流只会
+     * 让顶层 `combine` 超参数。
+     */
     private data class QuickCaptureUi(
         val preview: QuickRecordPreview?,
         val ocrProcessing: Boolean,
-        val pendingDraft: Transaction?
+        val pendingDraft: Transaction?,
+        val batchDrafts: List<Transaction>
     )
 
     private val ledgerFlow = combine(
@@ -305,16 +338,22 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         CalendarUi(year, month, day)
     }
 
-    private val transientFlow = combine(simulation, simulating, snackbar) { sim, busy, message ->
-        TransientUi(sim, busy, message)
+    private val transientFlow = combine(
+        simulation,
+        simulating,
+        snackbar,
+        updateState
+    ) { sim, busy, message, update ->
+        TransientUi(sim, busy, message, update)
     }
 
     private val quickCaptureFlow = combine(
         quickTextPreview,
         ocrProcessing,
-        pendingEditorDraft
-    ) { preview, processing, pending ->
-        QuickCaptureUi(preview, processing, pending)
+        pendingEditorDraft,
+        pendingBatchDrafts
+    ) { preview, processing, pending, batch ->
+        QuickCaptureUi(preview, processing, pending, batch)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -375,7 +414,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             selectedCalendarDay = calendar.selectedDay,
             pendingEditorDraft = quick.pendingDraft,
             isOcrProcessing = quick.ocrProcessing,
-            quickTextPreview = quick.preview
+            quickTextPreview = quick.preview,
+            pendingBatchDrafts = quick.batchDrafts,
+            updateState = transient.updateState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -469,6 +510,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
      * Denormalised category fields are filled here so list rendering never needs a join, and the
      * account linkage is resolved to a human name for the same reason. Balance movement is the
      * repository's job (see `LedgerRepository.applyBalanceEffects`).
+     *
+     * @param timestamp 自定义记账时间（epoch 毫秒）。`null` 保持老行为：编辑时沿用原记录的时间，
+     *   新建时取当前时间；非 `null` 时以调用方给的为准 —— 补记昨天的消费就靠它。
      */
     fun saveManualTransaction(
         existingId: Long?,
@@ -482,7 +526,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         accountId: Long? = null,
         toAccountId: Long? = null,
         tags: List<String> = emptyList(),
-        reimbursementStatus: ReimbursementStatus = ReimbursementStatus.NONE
+        reimbursementStatus: ReimbursementStatus = ReimbursementStatus.NONE,
+        timestamp: Long? = null
     ) {
         viewModelScope.launch {
             val snapshot = uiState.value
@@ -500,6 +545,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 .filter { it.isNotEmpty() }
                 .distinct()
             val fromAccount = snapshot.accountById(accountId)
+            // 自定义时间优先；没给就沿用老记录的时间（编辑）或当前时间（新建）。
+            val resolvedTimestamp = timestamp ?: existing?.timestamp ?: System.currentTimeMillis()
             val transaction = Transaction(
                 id = existing?.id ?: 0L,
                 amountCents = amountCents.coerceAtLeast(0L),
@@ -517,7 +564,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 cardLast4 = fromAccount?.cardLast4 ?: existing?.cardLast4,
                 rawText = existing?.rawText ?: "",
                 note = note.trim(),
-                timestamp = existing?.timestamp ?: System.currentTimeMillis(),
+                timestamp = resolvedTimestamp,
                 isConfirmed = true,
                 fingerprint = existing?.fingerprint ?: "",
                 ledgerId = if (ledgerId > 0L) ledgerId else snapshot.activeLedgerId,
@@ -984,10 +1031,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /**
-     * 截图 / 相册图片 -> 本地离线 OCR -> 小票解析 -> 预填编辑器。
+     * 截图 / 相册图片 -> 本地离线 OCR -> 小票解析 -> 预填编辑器（或批量面板）。
      *
      * 刻意**不直接入库**：OCR 难免有误差，把结果塞进 [MainUiState.pendingEditorDraft] 让用户
      * 看一眼、改一个数字就能保存，才是「1 次点击记账」而不会记错账。
+     *
+     * v1.4.0 起改用 `ReceiptTextParser.parseAll`：一张长截图里常常叠着好几笔账单，
+     *  - 识别到 0 笔：提示裁剪或手动记账；
+     *  - 识别到 1 笔：老路径，`pendingEditorDraft` 预填编辑器；
+     *  - 识别到 2 笔以上：全部转成草稿塞进 [MainUiState.pendingBatchDrafts]，走批量确认面板。
+     * 两种情况都**保留 OCR 解析出来的时间戳**，截图里的支付时间不会被「现在」覆盖。
      *
      * @param context 用于提供 ML Kit 的 `InputImage.fromFilePath` 所需的 `ContentResolver`
      * @param uri 用户从相册 / 分享面板选中的图片
@@ -996,49 +1049,77 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             if (ocrProcessing.value) return@launch
             ocrProcessing.value = true
-            val bill = runCatching {
+            val bills = runCatching {
                 val ocrText = receiptOcrRecognizer.recognizeFromUri(context, uri)
-                receiptTextParser.parse(ocrText)
-            }.getOrNull()
+                receiptTextParser.parseAll(ocrText)
+            }.getOrElse { emptyList() }
+                .filter { it.amountCents > 0L }
             ocrProcessing.value = false
-            if (bill == null) {
-                snackbar.value = "没在图片里找到账单，换张清晰的收银小票截图试试"
+
+            val snapshot = uiState.value
+
+            if (bills.isEmpty()) {
+                pendingEditorDraft.value = null
+                pendingBatchDrafts.value = emptyList()
+                snackbar.value = "未在截图中识别到有效账单，可尝试裁剪或手动记账"
                 return@launch
             }
-            val snapshot = uiState.value
-            val classification = classifier.classify(bill, snapshot.categories, snapshot.rules)
-            val account = matchAccount(bill.accountName, bill.channel)
-            pendingEditorDraft.value = Transaction(
-                id = 0L,
-                amountCents = bill.amountCents.coerceAtLeast(0L),
-                type = bill.type,
-                categoryId = classification.categoryId,
-                categoryName = classification.categoryName,
-                categoryColorHex = snapshot.categoryById(classification.categoryId)?.colorHex
-                    ?: DEFAULT_CATEGORY_COLOR,
-                categoryIcon = snapshot.categoryById(classification.categoryId)?.iconName
-                    ?: DEFAULT_CATEGORY_ICON,
-                merchant = bill.merchant.trim().ifBlank { defaultMerchantLabel(bill.type) },
-                channel = bill.channel,
-                source = CaptureSource.OCR,
-                accountName = account?.name
-                    ?: bill.accountName.trim().takeIf { it.isNotEmpty() }
-                    ?: bill.channel.displayName,
-                cardLast4 = bill.cardLast4 ?: account?.cardLast4,
-                rawText = bill.rawText,
-                note = bill.note,
-                timestamp = bill.timestamp,
-                isConfirmed = true,
-                fingerprint = "",
-                ledgerId = snapshot.activeLedgerId,
-                accountId = account?.id,
-                toAccountId = null,
-                tags = emptyList(),
-                reimbursementStatus = ReimbursementStatus.NONE
-            )
-            snackbar.value =
-                "已识别：${bill.merchant} ¥${formatCents(bill.amountCents)}，确认后保存"
+
+            if (bills.size == 1) {
+                // 单笔：保持原有「预填编辑器 + 一次确认」的体验。
+                val draft = buildOcrTransaction(bills.first(), snapshot)
+                pendingBatchDrafts.value = emptyList()
+                pendingEditorDraft.value = draft
+                snackbar.value =
+                    "已识别：${draft.merchant} ¥${formatCents(draft.amountCents)}，确认后保存"
+                return@launch
+            }
+
+            // 多笔：长截图批量入账，全部草稿挂到批量确认面板。
+            val drafts = bills.map { bill -> buildOcrTransaction(bill, snapshot) }
+            pendingEditorDraft.value = null
+            pendingBatchDrafts.value = drafts
+            snackbar.value = "长截图识别成功：共发现 ${drafts.size} 笔账单"
         }
+    }
+
+    /**
+     * 一笔 OCR 结果 -> 待入库 [Transaction]（`id = 0L`）。
+     *
+     * 单笔预填与长截图批量草稿共用这一个出口，保证两条路径的分类 / 账户 / 时间戳规则完全一致：
+     * 分类走三级分类器，账户走「账户名 > 类型关键词 > 通道默认」，时间戳保留
+     * [ParsedBill.timestamp]（截图里往往带真实支付时间，不能被"现在"覆盖）。
+     */
+    private fun buildOcrTransaction(bill: ParsedBill, snapshot: MainUiState): Transaction {
+        val classification = classifier.classify(bill, snapshot.categories, snapshot.rules)
+        val account = matchAccount(bill.accountName, bill.channel)
+        val category = snapshot.categoryById(classification.categoryId)
+        return Transaction(
+            id = 0L,
+            amountCents = bill.amountCents.coerceAtLeast(0L),
+            type = bill.type,
+            categoryId = classification.categoryId,
+            categoryName = classification.categoryName,
+            categoryColorHex = category?.colorHex ?: DEFAULT_CATEGORY_COLOR,
+            categoryIcon = category?.iconName ?: DEFAULT_CATEGORY_ICON,
+            merchant = bill.merchant.trim().ifBlank { defaultMerchantLabel(bill.type) },
+            channel = bill.channel,
+            source = CaptureSource.OCR,
+            accountName = account?.name
+                ?: bill.accountName.trim().takeIf { it.isNotEmpty() }
+                ?: bill.channel.displayName,
+            cardLast4 = bill.cardLast4 ?: account?.cardLast4,
+            rawText = bill.rawText,
+            note = bill.note,
+            timestamp = bill.timestamp,
+            isConfirmed = true,
+            fingerprint = "",
+            ledgerId = snapshot.activeLedgerId,
+            accountId = account?.id,
+            toAccountId = null,
+            tags = emptyList(),
+            reimbursementStatus = ReimbursementStatus.NONE
+        )
     }
 
     /**
@@ -1087,6 +1168,172 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun consumePendingEditorDraft() {
         pendingEditorDraft.value = null
     }
+
+    // ---- v1.4.0：长截图批量入账 --------------------------------------------
+
+    /**
+     * 把用户在批量面板里勾选的草稿一次性入账。
+     *
+     * 去重策略复用 [com.autoledger.app.parser.DeduplicationEngine]：先比指纹，再比「同金额 +
+     * 同方向 + 商户相近」的最近记录。窗口取 `dedupWindowSeconds` 与
+     * [BATCH_DEDUP_WINDOW_SECONDS] 的较小值 —— 批量场景宁紧勿松，避免把「同一张长截图里两杯
+     * 同价咖啡」误判成重复。
+     *
+     * 入账后清空 [MainUiState.pendingBatchDrafts]，因此面板会自动收起。
+     */
+    fun commitBatchTransactions(selected: List<Transaction>) {
+        if (selected.isEmpty()) {
+            pendingBatchDrafts.value = emptyList()
+            snackbar.value = "没有选中任何账单"
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = uiState.value
+            val existing = snapshot.allTransactions
+            val windowSeconds = minOf(
+                snapshot.settings.dedupWindowSeconds,
+                BATCH_DEDUP_WINDOW_SECONDS
+            )
+            var inserted = 0
+            selected.forEach { draft ->
+                if (findBatchDuplicate(draft, existing, windowSeconds) != null) return@forEach
+                repository.insertTransaction(draft.copy(id = 0L, source = CaptureSource.OCR))
+                inserted += 1
+            }
+            pendingBatchDrafts.value = emptyList()
+            snackbar.value = if (inserted > 0) {
+                "已批量入账 $inserted 笔账单"
+            } else {
+                "已批量入账 0 笔账单，选中的记录都已入账"
+            }
+        }
+    }
+
+    /** 关掉批量面板并丢弃全部草稿（不写库）。 */
+    fun dismissBatchDrafts() {
+        pendingBatchDrafts.value = emptyList()
+    }
+
+    // ---- v1.4.0：应用内自动更新 --------------------------------------------
+
+    /**
+     * 检查 GitHub 上有没有更新的版本。
+     *
+     * @param silent `true` 表示后台静默检查：出错只把状态收回 [UpdateState.Idle]，不弹提示，
+     *   用户也不会被"检查更新失败"打扰。
+     */
+    fun checkForUpdates(silent: Boolean = false) {
+        if (updateState.value is UpdateState.Checking) return
+        if (updateState.value is UpdateState.Downloading) return
+        viewModelScope.launch {
+            updateState.value = UpdateState.Checking
+            val result = appUpdateManager.checkLatestRelease()
+            val release = result.getOrNull()
+            when {
+                result.isFailure -> {
+                    val message = result.exceptionOrNull()?.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "检查更新失败，请稍后重试"
+                    updateState.value = if (silent) UpdateState.Idle else UpdateState.Error(message)
+                }
+
+                release != null -> updateState.value = UpdateState.Available(release)
+
+                else -> {
+                    updateState.value = UpdateState.UpToDate
+                    if (!silent) {
+                        snackbar.value = "当前已是最新版本 v${BuildConfig.VERSION_NAME}"
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 下载 [release] 的 APK，下载完成后主动尝试唤起系统安装器。
+     *
+     * 没有「安装未知应用」权限时先跳到授权页，并把状态置成 [UpdateState.Error] 提示用户；
+     * 授权回来后点弹窗里的「立即安装」即可走 [installDownloadedUpdate]。
+     */
+    fun downloadAndInstallUpdate(context: Context, release: ReleaseInfo) {
+        if (updateState.value is UpdateState.Downloading) return
+        if (release.apkDownloadUrl.isNullOrBlank()) {
+            updateState.value =
+                UpdateState.Error("该版本没有可下载的安装包，请用「浏览器下载」打开发布页")
+            return
+        }
+        if (!appUpdateManager.canInstallPackages(context)) {
+            appUpdateManager.openInstallUnknownAppsSettings(context)
+            updateState.value =
+                UpdateState.Error("请先允许「一笔」安装未知来源应用，回来后再点「立即安装」")
+            return
+        }
+        viewModelScope.launch {
+            updateState.value = UpdateState.Downloading(release, 0f)
+            val result = appUpdateManager.downloadApk(context, release) { progress ->
+                updateState.value = UpdateState.Downloading(release, progress.coerceIn(0f, 1f))
+            }
+            val apkFile = result.getOrNull()
+            if (apkFile == null) {
+                val message = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "下载安装包失败，请稍后重试"
+                updateState.value = UpdateState.Error(message)
+                return@launch
+            }
+            updateState.value = UpdateState.ReadyToInstall(release, apkFile.absolutePath)
+            if (!appUpdateManager.installApk(context, apkFile)) {
+                snackbar.value = "安装包已下载，请点「立即安装」完成升级"
+            }
+        }
+    }
+
+    /** 安装已经下载好的 APK（用户从授权页返回后再点一次「立即安装」）。 */
+    fun installDownloadedUpdate(context: Context, apkPath: String) {
+        val apkFile = File(apkPath)
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            updateState.value = UpdateState.Error("安装包不存在或已损坏，请重新下载")
+            return
+        }
+        if (!appUpdateManager.canInstallPackages(context)) {
+            appUpdateManager.openInstallUnknownAppsSettings(context)
+            snackbar.value = "请允许「一笔」安装未知来源应用后再试"
+            return
+        }
+        if (!appUpdateManager.installApk(context, apkFile)) {
+            updateState.value =
+                UpdateState.Error("无法唤起系统安装器，请用「浏览器下载」手动安装")
+        }
+    }
+
+    /** 关掉更新弹窗；在用户手动再检查之前不再打扰。 */
+    fun dismissUpdateDialog() {
+        updateState.value = UpdateState.Idle
+    }
+
+    /** 批量入账去重：命中既有记录时返回它，否则 `null`。 */
+    private fun findBatchDuplicate(
+        draft: Transaction,
+        existing: List<Transaction>,
+        windowSeconds: Int
+    ): Transaction? = runCatching {
+        dedupEngine.findDuplicate(draft.toParsedBill(), existing, windowSeconds)
+    }.getOrNull()
+
+    /** 把待入账草稿还原成 [ParsedBill]，只为复用去重引擎的判定规则。 */
+    private fun Transaction.toParsedBill(): ParsedBill = ParsedBill(
+        amountCents = amountCents,
+        type = type,
+        channel = channel,
+        merchant = merchant,
+        accountName = accountName,
+        cardLast4 = cardLast4,
+        balanceCents = null,
+        rawText = rawText,
+        source = source,
+        timestamp = timestamp,
+        confidence = 1.0f,
+        note = note
+    )
 
     // ---- quick capture helpers ---------------------------------------------
 
@@ -1410,6 +1657,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         private const val MIN_CALENDAR_YEAR = 1970
 
         private const val MAX_CALENDAR_YEAR = 2999
+
+        /**
+         * 批量入账的去重窗口上限（秒）。
+         *
+         * 长截图的每笔账单时间戳来自解析结果，重复入账通常发生在几十秒内；窗口再放宽会把
+         * 「同一商户同价的两笔真实消费」误合并。
+         */
+        private const val BATCH_DEDUP_WINDOW_SECONDS = 180
 
         /** Palette handed out to newly created books, in order. */
         private val LEDGER_COLORS: List<Long> = listOf(

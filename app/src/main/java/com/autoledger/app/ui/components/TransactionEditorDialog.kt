@@ -22,13 +22,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,8 +59,14 @@ import com.autoledger.app.model.ReimbursementStatus
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.model.TransactionType
 import com.autoledger.app.ui.theme.IncomeGreen
+import com.autoledger.app.ui.theme.WarmAccent
 import com.autoledger.app.ui.theme.channelColor
 import com.autoledger.app.ui.theme.typeColor
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToLong
 
 /**
@@ -70,7 +81,10 @@ import kotlin.math.roundToLong
  * @param accounts every account; used for the "从哪个账户" / "转到哪个账户" pickers
  * @param ledgers every book; the picker is hidden unless the user keeps more than one
  * @param activeLedgerId book pre-selected when [initial] is null
+ * @param onSave 保存回调；末尾的 `timestamp` 就是「订单日期与时间」里选中的入账时刻，
+ *   编辑已有账单时默认沿用原时间，新建时默认「现在」
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionEditorDialog(
     initial: Transaction?,
@@ -91,7 +105,8 @@ fun TransactionEditorDialog(
         accountId: Long?,
         toAccountId: Long?,
         tags: List<String>,
-        reimbursementStatus: ReimbursementStatus
+        reimbursementStatus: ReimbursementStatus,
+        timestamp: Long
     ) -> Unit,
     onDelete: (Long) -> Unit
 ) {
@@ -127,6 +142,11 @@ fun TransactionEditorDialog(
     var reimbursement by remember(initial?.id) {
         mutableStateOf(initial?.reimbursementStatus ?: ReimbursementStatus.NONE)
     }
+    // 订单日期与时间：编辑时沿用原时间，新建时用「现在」。
+    var selectedTimestamp by remember(initial?.id) {
+        mutableStateOf(initial?.timestamp ?: System.currentTimeMillis())
+    }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     val directionLabels = listOf("支出", "收入", "转账")
     val directionIndex = when (type) {
@@ -261,6 +281,81 @@ fun TransactionEditorDialog(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // ---- 订单日期与时间 ----------------------------------------
+                // 「今天 / 昨天」只改日期，时分保持不变 —— 补记昨晚的账时不用重新挑时间。
+                val dayOffset = dayOffsetOf(selectedTimestamp)
+                val pendingMoment = Calendar.getInstance().apply { timeInMillis = selectedTimestamp }
+                val pendingHour = pendingMoment.get(Calendar.HOUR_OF_DAY)
+                val pendingMinute = pendingMoment.get(Calendar.MINUTE)
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "订单日期与时间",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = formatOrderDateTime(selectedTimestamp),
+                                    style = MaterialTheme.typography.titleSmall
+                                        .copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (dayOffset > 0) {
+                                Text(
+                                    text = "${dayOffset} 天前",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WarmAccent
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SelectableChip(
+                                text = "今天",
+                                selected = dayOffset == 0,
+                                onClick = {
+                                    selectedTimestamp = dayWithTime(0, pendingHour, pendingMinute)
+                                }
+                            )
+                            SelectableChip(
+                                text = "昨天",
+                                selected = dayOffset == 1,
+                                onClick = {
+                                    selectedTimestamp = dayWithTime(-1, pendingHour, pendingMinute)
+                                }
+                            )
+                            SelectableChip(
+                                text = "选择日期",
+                                selected = false,
+                                onClick = { showDatePicker = true }
+                            )
+                        }
                     }
                 }
 
@@ -542,7 +637,8 @@ fun TransactionEditorDialog(
                                 accountId,
                                 if (isTransfer) toAccountId else null,
                                 tags,
-                                reimbursement
+                                reimbursement,
+                                selectedTimestamp
                             )
                         },
                         enabled = canSave,
@@ -552,6 +648,36 @@ fun TransactionEditorDialog(
                     }
                 }
             }
+        }
+    }
+
+    // ---- 选择日期：只换日历日，时分沿用当前值 --------------------------
+    if (showDatePicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = datePickerMillisOf(selectedTimestamp)
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val picked = pickerState.selectedDateMillis
+                        if (picked != null) {
+                            selectedTimestamp = mergePickedDate(picked, selectedTimestamp)
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("取消")
+                }
+            }
+        ) {
+            DatePicker(state = pickerState, showModeToggle = false)
         }
     }
 }
@@ -706,3 +832,67 @@ private fun TagPill(tag: String) {
 /** Non-composable helper so callers can tint an amount consistently. */
 fun amountToneColor(type: TransactionType): Color =
     if (type == TransactionType.INCOME) IncomeGreen else typeColor(type)
+
+// ---------------------------------------------------------------------------
+// 订单日期与时间
+// ---------------------------------------------------------------------------
+
+/** `2026-12-05 14:23` —— 编辑器里显示订单时刻的统一格式。 */
+private fun formatOrderDateTime(timestamp: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(timestamp))
+
+/** 距今差几天：0 = 今天，1 = 昨天，2 = 前天……（按自然日算，不看时分）。 */
+private fun dayOffsetOf(timestamp: Long): Int {
+    val targetStart = Calendar.getInstance().apply {
+        timeInMillis = timestamp
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val todayStart = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    return ((todayStart - targetStart) / 86_400_000L).toInt()
+}
+
+/** 把「今天 / 昨天」套到 [hourOfDay]:[minute] 上，返回新的时间戳。 */
+private fun dayWithTime(dayOffset: Int, hourOfDay: Int, minute: Int): Long =
+    Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_MONTH, dayOffset)
+        set(Calendar.HOUR_OF_DAY, hourOfDay)
+        set(Calendar.MINUTE, minute)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+/** Material DatePicker 用「UTC 零点毫秒数」表示选中的是哪一天。 */
+private fun datePickerMillisOf(timestamp: Long): Long {
+    val local = Calendar.getInstance().apply { timeInMillis = timestamp }
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(
+            local.get(Calendar.YEAR),
+            local.get(Calendar.MONTH),
+            local.get(Calendar.DAY_OF_MONTH)
+        )
+    }.timeInMillis
+}
+
+/** 取 DatePicker 选中的日期，但保留原时间戳的时分。 */
+private fun mergePickedDate(datePickerMillis: Long, baseTimestamp: Long): Long {
+    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = datePickerMillis
+    }
+    return Calendar.getInstance().apply {
+        timeInMillis = baseTimestamp
+        // 先归到 1 号再改年月：否则 31 号切到 30 天的月份会被 Calendar 自动进位到下个月。
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.YEAR, utc.get(Calendar.YEAR))
+        set(Calendar.MONTH, utc.get(Calendar.MONTH))
+        set(Calendar.DAY_OF_MONTH, utc.get(Calendar.DAY_OF_MONTH))
+    }.timeInMillis
+}
