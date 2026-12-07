@@ -17,7 +17,10 @@ import org.junit.Test
 /**
  * 解析链 + 跨通道去重的单元测试。
  *
- * 覆盖：微信 / 支付宝 / 工行·招行·建行短信 / 云闪付 / 京东 / 噪声过滤 / 金额解析 / 去重合并。
+ * 覆盖：微信 / 支付宝 / 工行·招行·建行短信 / 云闪付 / 京东 / 噪声过滤 / 金额解析 / 去重合并，
+ * 以及提现到银行卡、零钱通 / 余额宝 / 余利宝搬运、手续费与抵扣金额剥离。
+ *
+ * 全部用例文案均为虚构的合成数据。
  */
 class BillParserEngineTest {
 
@@ -123,6 +126,108 @@ class BillParserEngineTest {
         assertEquals(TransactionType.INCOME, bill.type)
     }
 
+    // ------------------------------------------------------------------ 微信：提现到银行卡
+
+    @Test
+    fun `wechat withdrawal to bank card ignores service fee amount`() {
+        val event = notification(
+            "com.tencent.mm",
+            "微信支付",
+            "零钱提现500.00元已到账，招商银行(8848)，服务费0.50元"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        // 交易金额必须是 500.00 元，不能是服务费 0.50 元
+        assertEquals(50000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals(PaymentChannel.WECHAT, bill.channel)
+        assertEquals("8848", bill.cardLast4)
+        assertEquals("零钱提现到招商银行(8848)", bill.merchant)
+    }
+
+    @Test
+    fun `wechat withdrawal without amount is not recorded`() {
+        val event = notification("com.tencent.mm", "微信支付", "零钱提现已到账")
+        val attempt = engine.parse(event)
+
+        // 没有金额，不是一笔可入库的交易
+        assertNull(attempt.bill)
+        assertNotNull(attempt.filteredReason)
+    }
+
+    @Test
+    fun `wechat withdrawal with labelled bank line is parsed`() {
+        val event = notification(
+            "com.tencent.mm",
+            "微信支付",
+            "提现金额¥1000.00，到账银行：工商银行(尾号1234)"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(100000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("1234", bill.cardLast4)
+        assertEquals("零钱提现到工商银行(1234)", bill.merchant)
+    }
+
+    // ------------------------------------------------------------------ 微信：零钱通
+
+    @Test
+    fun `wechat transfer into lingqiantong is transfer`() {
+        val event = notification("com.tencent.mm", "微信支付", "零钱转入零钱通¥1000.00")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(100000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("零钱转入零钱通", bill.merchant)
+    }
+
+    @Test
+    fun `wechat lingqiantong out to balance is transfer`() {
+        val event = notification("com.tencent.mm", "微信支付", "零钱通转出到零钱500.00元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(50000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("零钱通转出到零钱", bill.merchant)
+    }
+
+    @Test
+    fun `wechat lingqiantong out to bank card is transfer`() {
+        val event = notification("com.tencent.mm", "微信支付", "零钱通转出到银行卡100.00元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(10000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("零钱通转出到银行卡", bill.merchant)
+    }
+
+    @Test
+    fun `wechat lingqiantong profit stays income`() {
+        val event = notification("com.tencent.mm", "微信支付", "零钱通收益到账0.52元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(52L, bill!!.amountCents)
+        assertEquals(TransactionType.INCOME, bill.type)
+    }
+
+    @Test
+    fun `wechat wallet recharge is transfer`() {
+        val event = notification("com.tencent.mm", "微信支付", "零钱充值200.00元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(20000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("零钱充值", bill.merchant)
+    }
+
     // ------------------------------------------------------------------ 支付宝
 
     @Test
@@ -166,6 +271,166 @@ class BillParserEngineTest {
         assertEquals(500L, bill!!.amountCents)
         assertEquals(TransactionType.INCOME, bill.type)
         assertEquals(PaymentChannel.ALIPAY, bill.channel)
+    }
+
+    // ------------------------------------------------------------------ 支付宝：提现到银行卡
+
+    @Test
+    fun `alipay withdrawal is transfer not income despite arrival wording`() {
+        val event = notification(
+            "com.eg.android.AlipayGphone",
+            "支付宝",
+            "余额提现200.00元已到账工商银行(尾号1234)，服务费0.20元"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        // 「已到账」不能把提现判成收入
+        assertEquals(20000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals(PaymentChannel.ALIPAY, bill.channel)
+        assertEquals("1234", bill.cardLast4)
+        assertEquals("支付宝提现到工商银行(1234)", bill.merchant)
+    }
+
+    @Test
+    fun `alipay withdrawal to bank card in merchant name`() {
+        val event = notification(
+            "com.eg.android.AlipayGphone",
+            "支付宝",
+            "支付宝提现到招商银行(8848)300.00元"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(30000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("8848", bill.cardLast4)
+        assertEquals("支付宝提现到招商银行(8848)", bill.merchant)
+    }
+
+    // ------------------------------------------------------------------ 支付宝：余额宝 / 余利宝
+
+    @Test
+    fun `alipay transfer into yuebao is transfer`() {
+        val event = notification("com.eg.android.AlipayGphone", "支付宝", "已成功转入余额宝800.00元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(80000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("余额转入余额宝", bill.merchant)
+    }
+
+    @Test
+    fun `alipay yuebao out to balance is transfer`() {
+        val event = notification("com.eg.android.AlipayGphone", "支付宝", "余额宝转出到余额300.00元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(30000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("余额宝转出到余额", bill.merchant)
+    }
+
+    @Test
+    fun `alipay yuebao out to bank card is transfer`() {
+        val event = notification(
+            "com.eg.android.AlipayGphone",
+            "支付宝",
+            "余额宝转出到招商银行(8848)500.00元"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(50000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("8848", bill.cardLast4)
+        assertEquals("余额宝转出到招商银行(8848)", bill.merchant)
+    }
+
+    @Test
+    fun `alipay yulibao in and out are transfer`() {
+        val into = notification("com.eg.android.AlipayGphone", "支付宝", "余利宝转入1,000.00元")
+        val intoBill = engine.parse(into).bill
+        assertNotNull(intoBill)
+        assertEquals(100000L, intoBill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, intoBill.type)
+        assertEquals("余利宝转入", intoBill.merchant)
+
+        val out = notification("com.eg.android.AlipayGphone", "支付宝", "余利宝转出200.00元到余额")
+        val outBill = engine.parse(out).bill
+        assertNotNull(outBill)
+        assertEquals(20000L, outBill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, outBill.type)
+        assertEquals("余利宝转出到余额", outBill.merchant)
+    }
+
+    @Test
+    fun `alipay yuebao profit stays income`() {
+        val event = notification("com.eg.android.AlipayGphone", "支付宝", "余额宝收益到账0.52元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(52L, bill!!.amountCents)
+        assertEquals(TransactionType.INCOME, bill.type)
+    }
+
+    @Test
+    fun `alipay balance recharge is transfer`() {
+        val event = notification("com.eg.android.AlipayGphone", "支付宝", "支付宝余额充值500.00元")
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(50000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("支付宝余额充值", bill.merchant)
+    }
+
+    // ------------------------------------------------------------------ 费用 / 抵扣剥离
+
+    @Test
+    fun `alipay payment discount segments do not hijack the amount`() {
+        val event = notification(
+            "com.eg.android.AlipayGphone",
+            "支付宝",
+            "付款成功¥3.14，抵扣金额0.36元，下一笔可减0.36元"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        // 必须是实付 3.14 元，不能是抵扣的 0.36 元
+        assertEquals(314L, bill!!.amountCents)
+        assertEquals(TransactionType.EXPENSE, bill.type)
+    }
+
+    @Test
+    fun `wechat payment discount segment does not hijack the amount`() {
+        val event = notification(
+            "com.tencent.mm",
+            "微信支付",
+            "微信支付扣款成功35.00元，抵扣0.36元"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(3500L, bill!!.amountCents)
+    }
+
+    @Test
+    fun `wechat fee segment is stripped before amount extraction`() {
+        val event = notification(
+            "com.tencent.mm",
+            "微信支付",
+            "零钱提现1000.00元已到账建设银行(6688)，手续费1.00元"
+        )
+        val bill = engine.parse(event).bill
+
+        assertNotNull(bill)
+        assertEquals(100000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+        assertEquals("6688", bill.cardLast4)
+        assertEquals("零钱提现到建设银行(6688)", bill.merchant)
     }
 
     // ------------------------------------------------------------------ 银行短信
@@ -321,6 +586,52 @@ class BillParserEngineTest {
     fun `noise filter returns null for a real payment`() {
         val event = notification("com.tencent.mm", "微信支付", "微信支付收款12.00元")
         assertNull(NoiseFilter.checkNoise(event))
+    }
+
+    @Test
+    fun `noise filter keeps withdrawal with soft words`() {
+        // 真实回执里带「查看详情」「推荐」这类中性尾巴，绝不能被当成广告拦掉
+        val event = notification(
+            "com.tencent.mm",
+            "微信支付",
+            "零钱提现500.00元已到账招商银行(8848)，服务费0.50元，查看详情"
+        )
+        assertNull(NoiseFilter.checkNoise(event))
+
+        val bill = engine.parse(event).bill
+        assertNotNull(bill)
+        assertEquals(50000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+    }
+
+    @Test
+    fun `noise filter keeps wallet transfer with soft words`() {
+        val event = notification(
+            "com.eg.android.AlipayGphone",
+            "支付宝",
+            "已成功转入余额宝800.00元，推荐查看详情"
+        )
+        assertNull(NoiseFilter.checkNoise(event))
+
+        val bill = engine.parse(event).bill
+        assertNotNull(bill)
+        assertEquals(80000L, bill!!.amountCents)
+        assertEquals(TransactionType.TRANSFER, bill.type)
+    }
+
+    @Test
+    fun `noise filter still blocks pure promo with soft words`() {
+        // 没有任何资金变动痕迹的纯推广，仍然要被拦
+        val event = notification(
+            "com.tencent.mm",
+            "微信支付",
+            "推荐你开通会员，专属权益查看详情"
+        )
+        val attempt = engine.parse(event)
+
+        assertNull(attempt.bill)
+        assertNotNull(attempt.filteredReason)
+        assertTrue(attempt.filteredReason!!.contains("营销"))
     }
 
     // ------------------------------------------------------------------ 金额解析
