@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.4.0)'
+        description: 'Release tag (e.g. v1.4.2)'
         required: true
-        default: 'v1.4.0'
+        default: 'v1.4.2'
 
 permissions:
   contents: write
@@ -34,11 +34,31 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Decode Fixed Release Keystore
+        env:
+          YIBI_KEYSTORE_BASE64: ${{ secrets.YIBI_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "${YIBI_KEYSTORE_BASE64}" ]; then
+            echo "::error::Missing YIBI_KEYSTORE_BASE64 secret! Refusing to publish an unsigned/ephemerally signed release."
+            exit 1
+          fi
+          echo "${YIBI_KEYSTORE_BASE64}" | base64 -d > /tmp/yibi-release.jks
+          ls -lh /tmp/yibi-release.jks
+
       - name: Run Unit Tests
         run: gradle testDebugUnitTest
 
-      - name: Build Shrunk Release APKs (R8 + ABI Splits)
+      - name: Build Signed Shrunk Release APKs (R8 + ABI Splits)
+        env:
+          YIBI_KEYSTORE_PATH: /tmp/yibi-release.jks
+          YIBI_KEYSTORE_PASSWORD: ${{ secrets.YIBI_KEYSTORE_PASSWORD }}
+          YIBI_KEY_ALIAS: ${{ secrets.YIBI_KEY_ALIAS }}
+          YIBI_KEY_PASSWORD: ${{ secrets.YIBI_KEY_PASSWORD }}
         run: gradle assembleRelease
+
+      - name: Clean Up Keystore
+        if: always()
+        run: rm -f /tmp/yibi-release.jks
 
       - name: Determine release tag
         id: tag
@@ -69,11 +89,15 @@ jobs:
           > **推荐下载**：\`YiBi-${RELEASE_TAG}-arm64-v8a.apk\`（**${ARM64_SIZE}**，适配绝大多数现代 64 位安卓手机）
           > 老款 32 位安卓手机请下载：\`YiBi-${RELEASE_TAG}-armeabi-v7a.apk\`（**${ARM32_SIZE}**）
 
-          ### 🚀 本次核心升级（${RELEASE_TAG}）
-          1. **100% 纯离线零网络权限**：彻底移除应用内自动更新及全部联网权限（并通过 `tools:node="remove"` 拦截任何三方依赖注入 `INTERNET` / `ACCESS_NETWORK_STATE` 权限），物理级保障账单隐私绝不上传。
-          2. **安装包与应用体积大幅瘦身**：开启 R8 代码与图标树摇压缩、资源裁剪（仅保留中英语言）、ABI 分包与 Native 库压缩打包，体积锐减至 **${ARM64_SIZE}**。
-          3. **长截图多笔账单识别**：离线 OCR 新增超长截图智能重叠切片识别，自动拆分微信/支付宝账单列表长图中的多笔交易，并弹出「批量账单确认」弹窗一键勾选批量入账。
-          4. **订单日期自动录入**：OCR 截图（含长截图日期分组标题继承）、银行短信、支付通知与一句话速记全面支持自动提取订单真实交易日期与时间；编辑账单时也可直观查看与修改日期。
+          ### 🔐 专属固定签名（永久支持直接覆盖升级）
+          - 从本版本起，正式启用 **专属固定 Release 签名证书**。以后每次发布新版本，直接下载新 APK 即可**无损覆盖安装**，所有账单与设置 100% 保留。
+          - **旧版（v1.4.1 及更早随机签名版）首次升级指引**：请先在旧版「设置 → 全量 JSON 备份」导出数据，卸载旧版后再安装本版本并点「从 JSON 备份恢复」。
+
+          ### ✨ 核心特性总览
+          1. **100% 纯离线零网络权限**：物理级移除 \`INTERNET\` / \`ACCESS_NETWORK_STATE\` 权限，账单绝不上传。
+          2. **极致体积瘦身**：R8 树摇压缩 + 资源裁剪 + ABI 分包，安装包仅 **${ARM64_SIZE}**。
+          3. **长截图多笔账单离线 OCR**：智能重叠切片识别微信/支付宝账单长图，批量勾选入账。
+          4. **订单日期自动录入**：自动识别截图、短信、通知与一句话速记中的真实交易时间。
           EOF
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             echo "Release ${RELEASE_TAG} already exists - updating assets and notes."
@@ -82,12 +106,12 @@ jobs:
               "YiBi-${RELEASE_TAG}-armeabi-v7a.apk" \
               --clobber
             gh release edit "${RELEASE_TAG}" \
-              --title "一笔 YiBi ${RELEASE_TAG} — 100% 纯离线无网络权限、体积瘦身与长截图多单识别" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 专属固定签名（支持永久覆盖升级）" \
               --notes-file /tmp/release-notes.md
           else
             gh release create "${RELEASE_TAG}" \
               "YiBi-${RELEASE_TAG}-arm64-v8a.apk" \
               "YiBi-${RELEASE_TAG}-armeabi-v7a.apk" \
-              --title "一笔 YiBi ${RELEASE_TAG} — 100% 纯离线无网络权限、体积瘦身与长截图多单识别" \
+              --title "一笔 YiBi ${RELEASE_TAG} — 专属固定签名（支持永久覆盖升级）" \
               --notes-file /tmp/release-notes.md
           fi
