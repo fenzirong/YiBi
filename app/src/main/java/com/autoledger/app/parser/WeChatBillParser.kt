@@ -251,7 +251,7 @@ class WeChatBillParser : BillParser {
          */
         private val CARD_PATTERNS = listOf(
             Regex("(?:尾号|末四位|后四位)[:：]?\\s*([0-9]{4})(?![0-9])"),
-            Regex("[\\\\(（]([0-9]{4})[）\\\\)]")
+            Regex("[\\(（]([0-9]{4})[）\\)]")
         )
 
         /** 银行名提示，按「长名优先」排列，用于把提现落点写成可读商户。 */

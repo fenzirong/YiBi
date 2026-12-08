@@ -203,6 +203,33 @@ object PermissionHelper {
         )
     }
 
+    // ---- 3b. OEM auto-start / app-launch management ------------------------
+
+    /**
+     * 打开各 ROM 的「自启动 / 应用启动管理」页面 —— 国产系统的第二道后台限制。
+     *
+     * 即便通知监听器已授权、前台服务也起来了，MIUI / EMUI / ColorOS / OriginOS 仍会在「自启动白名单」
+     * 之外把应用从后台清掉，所以保活中心必须能把用户直接送到那个开关前面，而不是让他在设置里翻三层。
+     *
+     * 每个厂商都试一遍：这些组件名既不在公开 SDK 里，也没有统一的 Intent action，只能按包名 +
+     * Activity 全名硬跳；命中不了就抛 ActivityNotFoundException / SecurityException，由 [launchFirst]
+     * 吞掉并换下一个候选。全都失败时退到本应用的详情页 —— 那是唯一保证能打开的落点，用户至少能顺着
+     * 「电池 / 后台限制」继续操作。
+     *
+     * @return true 表示已经成功拉起某个系统页面。
+     */
+    fun openAutoStartSettings(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val candidates = AUTO_START_COMPONENTS.map { (packageName, className) ->
+            Intent().setComponent(ComponentName(packageName, className))
+        }
+        val appDetails = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${appContext.packageName}")
+        )
+        return launchFirst(appContext, candidates + appDetails)
+    }
+
     // ---- internals ---------------------------------------------------------
 
     /** `Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS`, spelled out for API 26 safety. */
@@ -211,6 +238,42 @@ object PermissionHelper {
 
     private const val EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME =
         "android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME"
+
+    /**
+     * 各家 ROM 的「自启动 / 启动管理」页面，按「包名 to Activity 全名」排列。
+     *
+     * 顺序有意义：同一厂商的新旧两代组件都会写进来，先试新一代（ColorOS 12+ 的 oplus、EMUI 11+ 的
+     * StartupNormalAppListActivity），再试老一代，最后才是应用详情页兜底。
+     */
+    private val AUTO_START_COMPONENTS: List<Pair<String, String>> = listOf(
+        // 小米 / Redmi / POCO —— MIUI 12 ~ HyperOS 都是这个页面
+        "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+        // 华为 / 荣耀（EMUI 与 HarmonyOS 4 及更早）
+        "com.huawei.systemmanager" to
+            "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        "com.huawei.systemmanager" to
+            "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity",
+        // 荣耀独立后的包名（MagicOS）
+        "com.hihonor.systemmanager" to
+            "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        // OPPO / OnePlus / Realme —— ColorOS 12+ 换成 oplus 前缀
+        "com.oplus.safecenter" to
+            "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+        "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.StartupAppListActivity",
+        // ColorOS 7 ~ 11
+        "com.coloros.safecenter" to
+            "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+        "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+        // vivo / iQOO —— OriginOS 与 FuntouchOS 两套
+        "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+        "com.vivo.permissionmanager" to
+            "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+        // 三星 One UI
+        "com.samsung.android.lool" to "com.samsung.android.sm.ui.battery.BatteryActivity",
+        // 魅族 Flyme
+        "com.meizu.safe" to "com.meizu.safe.permission.SmartBGActivity",
+        "com.meizu.safe" to "com.meizu.safe.security.SHOW_APPSEC"
+    )
 
     private fun launchFirst(context: Context, intents: List<Intent>): Boolean {
         for (intent in intents) {

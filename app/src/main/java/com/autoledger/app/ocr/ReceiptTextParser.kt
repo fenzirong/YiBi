@@ -157,7 +157,7 @@ class ReceiptTextParser {
             if (from >= end || from >= lines.size) continue
             slices.add(lines.subList(from, minOf(end, lines.size)).toList())
         }
-        return slices.ifEmpty { null }
+        return if (slices.isEmpty()) null else slices
     }
 
     /** 卡头起始行：从锚点往上，连续的表头行（商户、日期、时间）都算进这张卡。 */
@@ -419,7 +419,7 @@ class ReceiptTextParser {
     /**
      * 一行里的金额锚点。
      *
-     * 两种形态：整行只有金额（`-19.90`、`¥ 25.50`），或行尾带符号金额（`星巴克 -19.90`）。
+     * 两种形态：整行只有金额（`-19.90`、`¥ 25.50`），或行尾带符号金额（`示例食堂 -19.90`）。
      * 余额、卡号、优惠、手续费、积分奖励这类行先被排除，避免合计/噪声被当成单笔。
      */
     private fun matchRowAmount(line: String): RowAmountHit? {
@@ -480,7 +480,7 @@ class ReceiptTextParser {
         return defaultMerchantName(channel, blockText)
     }
 
-    /** 把商户候选里夹带的日期与时间切掉：`12月4日 18:30 滴滴出行` 只留 `滴滴出行`。 */
+    /** 把商户候选里夹带的日期与时间切掉：`12月4日 18:30 示例出行` 只留 `示例出行`。 */
     private fun scrubDateAndTime(text: String): String {
         var s = text
         s = FULL_DATE_TOKEN.replace(s, " ")
@@ -964,7 +964,7 @@ class ReceiptTextParser {
         private val STANDALONE_AMOUNT =
             Regex("^([-\\u2212+\\uFF0D]?)\\s*([¥￥])?\\s*($NUM)\\s*(?:元|圆)?$")
 
-        /** 行尾带符号金额：`星巴克 -19.90`、`淘宝退款 +88.00`。第 1 组 = 金额左侧文本。 */
+        /** 行尾带符号金额：`示例食堂 -19.90`、`示例商城退款 +88.00`。第 1 组 = 金额左侧文本。 */
         private val TRAILING_AMOUNT =
             Regex("^(.*?)\\s*([-\\u2212+\\uFF0D])\\s*[¥￥]?\\s*($NUM)\\s*(?:元|圆)?$")
 

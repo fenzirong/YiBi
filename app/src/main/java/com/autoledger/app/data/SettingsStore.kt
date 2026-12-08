@@ -32,8 +32,8 @@ private val Context.settingsDataStore: DataStore<Preferences> by
  * The whole settings object is stored as flat, individually named keys rather than a serialised blob,
  * so a field added later simply falls back to [AppSettings]'s default when the key is absent — no
  * migration and no "reset everything" moment after an update. That is exactly how
- * `activeLedgerId` and `floatingConfirmEnabled` arrived: an existing install reads `1L` / `false`
- * until the user touches the ledger switcher or the floating-confirm switch once.
+ * `activeLedgerId`, `floatingConfirmEnabled` and v1.4.4's `keepAliveForegroundEnabled` arrived: an
+ * existing install reads `1L` / `false` / `false` until the user touches the matching control once.
  *
  * Reads are cold: [settingsFlow] re-reads the file and re-emits on every write, which is what makes
  * `combine(repository.observeSettings(), ...)` in the ViewModel cheap.
@@ -86,7 +86,11 @@ class SettingsStore(context: Context) {
         // here, so the stored preference always reflects what the user actually picked.
         activeLedgerId = this[SettingsKeys.ACTIVE_LEDGER_ID] ?: DEFAULTS.activeLedgerId,
         floatingConfirmEnabled = this[SettingsKeys.FLOATING_CONFIRM_ENABLED]
-            ?: DEFAULTS.floatingConfirmEnabled
+            ?: DEFAULTS.floatingConfirmEnabled,
+        // Off by default: the keep-alive foreground service only runs after the user opts in on a
+        // ROM that actually kills the listener, so a fresh install never shows a permanent icon.
+        keepAliveForegroundEnabled = this[SettingsKeys.KEEP_ALIVE_FOREGROUND_ENABLED]
+            ?: DEFAULTS.keepAliveForegroundEnabled
     )
 
     /** Writes every field, so the persisted snapshot is always complete. */
@@ -103,6 +107,7 @@ class SettingsStore(context: Context) {
         this[SettingsKeys.MONTHLY_BUDGET_CENTS] = settings.monthlyBudgetCents
         this[SettingsKeys.ACTIVE_LEDGER_ID] = settings.activeLedgerId
         this[SettingsKeys.FLOATING_CONFIRM_ENABLED] = settings.floatingConfirmEnabled
+        this[SettingsKeys.KEEP_ALIVE_FOREGROUND_ENABLED] = settings.keepAliveForegroundEnabled
     }
 
     /** Preference keys. Renaming one silently resets that field, so treat these as persisted API. */
@@ -128,6 +133,14 @@ class SettingsStore(context: Context) {
 
         /** Ask before saving a notification-captured row, instead of writing it silently. */
         val FLOATING_CONFIRM_ENABLED = booleanPreferencesKey("floating_confirm_enabled")
+
+        /**
+         * Keep the notification listener alive through a low-importance foreground service.
+         *
+         * Only flipped on by the user from the 保活中心, because OEM ROMs (Xiaomi / Huawei / OPPO /
+         * vivo / Honor) reclaim an idle listener even while it still shows up as granted.
+         */
+        val KEEP_ALIVE_FOREGROUND_ENABLED = booleanPreferencesKey("keep_alive_foreground_enabled")
     }
 
     private companion object {

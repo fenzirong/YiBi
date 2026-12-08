@@ -169,8 +169,9 @@ private fun SettingsCard(
 }
 
 /**
- * 设置 tab: brand header, permission centre (incl. the floating confirm overlay), capture
- * switches, dedup / budget, the built-in notification & SMS simulator, and the
+ * 设置 tab: brand header, permission centre (incl. the floating confirm overlay), the
+ * 后台防杀保活中心 (listener liveness / keep-alive notification / vendor auto-start),
+ * capture switches, dedup / budget, the built-in notification & SMS simulator, and the
  * import / export / backup-restore card.
  */
 @Composable
@@ -188,6 +189,8 @@ fun SettingsScreen(
     onOpenQuickRecord: () -> Unit = {},
     onPickReceiptImage: () -> Unit = {},
     onTestDeepLink: (String) -> Unit = {},
+    onToggleKeepAlive: (Boolean) -> Unit = {},
+    onRebindListener: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -367,6 +370,17 @@ fun SettingsScreen(
                     onAction = { PermissionHelper.openOverlaySettings(context) }
                 )
             }
+        }
+
+        item {
+            KeepAliveCenterCard(
+                notificationEnabled = notificationEnabled,
+                listenerConnected = state.isNotificationListenerConnected,
+                keepAliveEnabled = state.settings.keepAliveForegroundEnabled,
+                onToggleKeepAlive = onToggleKeepAlive,
+                onRebindListener = onRebindListener,
+                onOpenAutoStart = { PermissionHelper.openAutoStartSettings(context) }
+            )
         }
 
         item {
@@ -959,6 +973,189 @@ private fun ToggleRow(
             enabled = enabled
         )
     }
+}
+
+// ---------------------------------------------------------------------------
+// 后台防杀保活中心（v1.4.4）
+// ---------------------------------------------------------------------------
+
+/**
+ * 后台防杀保活中心。
+ *
+ * 三件事合起来解决「自动记账被系统静默杀死」：
+ *  1. 实时看住通知监听服务在不在线 —— 最隐蔽的故障不是没授权，而是「授权还在、服务已被回收」；
+ *  2. 立起一条静默常驻通知，把进程优先级抬到不容易被回收的档位；
+ *  3. 把厂商自启动入口和三条 ROM 操作贴士摆在同一个卡片里，用户不用再自己猜。
+ */
+@Composable
+private fun KeepAliveCenterCard(
+    notificationEnabled: Boolean,
+    listenerConnected: Boolean,
+    keepAliveEnabled: Boolean,
+    onToggleKeepAlive: (Boolean) -> Unit,
+    onRebindListener: () -> Unit,
+    onOpenAutoStart: () -> Unit
+) {
+    val statusText = when {
+        !notificationEnabled -> "未授权"
+        listenerConnected -> "在线守护中"
+        else -> "已授权但被系统断开"
+    }
+    val statusTint = when {
+        !notificationEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        listenerConnected -> IncomeGreen
+        else -> WarmAccent
+    }
+    val statusHint = when {
+        !notificationEnabled -> "先在「权限状态中心」授予通知使用权，自动记账才收得到支付通知"
+        listenerConnected -> "服务在线，支付通知会被实时解析入账"
+        else -> "权限还在但服务已被系统回收，点下方「一键重连」把它拉回来"
+    }
+
+    SettingsCard(
+        title = "后台防杀保活中心",
+        subtitle = "两把锁一起上：常驻通知抬优先级 + 厂商自启动放行"
+    ) {
+        // ---- 1. 通知监听实时连接状态 --------------------------------------
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Notifications,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "通知监听连接状态",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = statusHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            StatusBadge(text = statusText, tint = statusTint)
+        }
+
+        if (notificationEnabled && !listenerConnected) {
+            Spacer(Modifier.height(10.dp))
+            FilledTonalButton(onClick = onRebindListener) {
+                Icon(
+                    imageVector = Icons.Rounded.Restore,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("一键重连")
+            }
+        }
+
+        CardDivider()
+
+        // ---- 2. 前台保活通知开关 ------------------------------------------
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "前台保活通知",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "在通知栏常驻静默守护通知，显著降低小米/华为/OPPO/vivo 杀后台概率",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Switch(
+                checked = keepAliveEnabled,
+                onCheckedChange = onToggleKeepAlive
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // ---- 3. 厂商自启动 ------------------------------------------------
+        FilledTonalButton(onClick = onOpenAutoStart) {
+            Icon(
+                imageVector = Icons.Rounded.BatterySaver,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("开启厂商自启动")
+        }
+
+        CardDivider()
+
+        // ---- 4. 三步防杀贴士 ----------------------------------------------
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Text(
+                    text = "3 步国产手机防杀贴士",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                KeepAliveTip(text = "① 开启上方「前台保活通知」")
+                KeepAliveTip(text = "② 电池优化设为「无限制」+ 允许「自启动」")
+                KeepAliveTip(text = "③ 在多任务界面下拉/长按锁定「一笔」")
+            }
+        }
+    }
+}
+
+/** 状态徽标：底色是状态色的 12% 淡染，文字用状态色本身，避免大面积高饱和。 */
+@Composable
+private fun StatusBadge(text: String, tint: Color) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = tint.copy(alpha = 0.12f)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+/** 贴士行：紧凑一行，行距靠 vertical padding 拉开，不额外加图标。 */
+@Composable
+private fun KeepAliveTip(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = 2.dp)
+    )
 }
 
 // ---------------------------------------------------------------------------

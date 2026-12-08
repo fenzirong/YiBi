@@ -1,10 +1,14 @@
 package com.autoledger.app
 
 import android.app.Application
+import com.autoledger.app.capture.KeepAliveForegroundService
+import com.autoledger.app.capture.PaymentNotificationListenerService
+import com.autoledger.app.capture.PermissionHelper
 import com.autoledger.app.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -41,6 +45,29 @@ class AutoLedgerApp : Application() {
             // Channels are also created lazily by NotificationHelper; doing it here means the user
             // sees "一笔 · 自动记账通知" in system settings right after the first launch.
             runCatching { container.notificationHelper.ensureChannel() }
+            // v1.4.4 保活：用户开了「后台防杀」就把前台服务重新挂上，并顺手把被 ROM 解绑的监听器
+            // 重新要回来。两步都是幂等的：服务已在跑时 startForegroundService 只是重复投递一次
+            // 通知，监听器已连着时 requestRebind 由系统直接忽略。
+            runCatching { restoreKeepAlive() }
+        }
+    }
+
+    /**
+     * Re-applies the persisted keep-alive state on every process start.
+     *
+     * Deliberately silent on failure: a denied foreground start (Android 12+ background restriction) or
+     * a refused rebind must never turn a normal cold start into a crash. The settings switch stays the
+     * source of truth, and the next foreground start retries.
+     */
+    private suspend fun restoreKeepAlive() {
+        val settings = container.settingsStore.settingsFlow.first()
+        if (settings.keepAliveForegroundEnabled) {
+            KeepAliveForegroundService.start(this)
+        }
+        if (PermissionHelper.isNotificationListenerEnabled(this) &&
+            !PaymentNotificationListenerService.isConnected
+        ) {
+            PaymentNotificationListenerService.requestRebindService(this)
         }
     }
 

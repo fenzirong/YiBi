@@ -1,6 +1,9 @@
 package com.autoledger.app.capture
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -11,6 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -57,11 +63,37 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    /**
+     * The platform really bound us, which is the only moment payment notifications start flowing.
+     *
+     * "Granted in settings" and "actually connected" are two different things on OEM ROMs: the
+     * listener stays listed as authorised while a background-cleaner already tore the binding down,
+     * so the UI tracks this flag instead of the permission alone.
+     */
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        _isConnectedFlow.value = true
+    }
+
+    /**
+     * The binding is gone (ROM cleaner, low-memory kill, user revoked access).
+     *
+     * Flipping the flag lets the keep-alive UI offer a one-tap reconnect, and asking the framework
+     * to rebind is the cheapest recovery: on most builds the system re-establishes the connection
+     * within a second without the user touching any system screen.
+     */
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        _isConnectedFlow.value = false
+        requestRebindService(applicationContext)
+    }
+
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         // Rows are written on post and never retracted, so there is nothing to do here.
     }
 
     override fun onDestroy() {
+        _isConnectedFlow.value = false
         scope.cancel()
         super.onDestroy()
     }
@@ -87,6 +119,70 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { add(it) }
 
         return parts.joinToString(separator = "\n")
+    }
+
+    companion object {
+
+        /**
+         * Live binding state of this listener, exposed as a hot flow.
+         *
+         * Written only from the service callbacks (main thread), read from the UI and the keep-alive
+         * helpers on any thread, which is exactly what [MutableStateFlow] is for.
+         */
+        private val _isConnectedFlow = MutableStateFlow(false)
+
+        /** Read-only stream of [isConnected] for the 保活中心 to collect. */
+        val isConnectedFlow: StateFlow<Boolean> = _isConnectedFlow.asStateFlow()
+
+        /** Synchronous snapshot for one-shot checks (startup, receiver, diagnostics). */
+        val isConnected: Boolean get() = _isConnectedFlow.value
+
+        /** Component name of this listener, resolved against the application context. */
+        private fun componentName(context: Context): ComponentName =
+            ComponentName(context.applicationContext, PaymentNotificationListenerService::class.java)
+
+        /**
+         * Asks the framework to re-bind the listener right now.
+         *
+         * Available since API 24 and the only supported nudge: the system decides whether to honour
+         * it, so a denied or ignored request is a no-op rather than an error.
+         */
+        fun requestRebindService(context: Context) {
+            val appContext = context.applicationContext
+            runCatching {
+                NotificationListenerService.requestRebind(componentName(appContext))
+            }
+        }
+
+        /**
+         * Disables then immediately re-enables the listener component without killing the process.
+         *
+         * This is the standard auto-bookkeeping trick for OEM ROMs: `requestRebind` alone is ignored
+         * once the system considers the component stale, while a `DONT_KILL_APP` disable/enable pair
+         * makes the notification manager treat it as a brand-new listener and re-bind it — without
+         * dropping the user's granted access, because the grant lives on the package, not the
+         * component state.
+         */
+        fun toggleAndRebind(context: Context) {
+            val appContext = context.applicationContext
+            runCatching {
+                val component = componentName(appContext)
+                val packageManager = appContext.packageManager
+                packageManager.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+                packageManager.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+            // Always follow up with an explicit rebind: on fast toggle the framework may coalesce
+            // the two state changes and never schedule a binding of its own.
+            requestRebindService(appContext)
+        }
     }
 }
 

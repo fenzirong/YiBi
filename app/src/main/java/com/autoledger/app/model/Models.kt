@@ -216,7 +216,8 @@ data class AppSettings(
     val dedupWindowSeconds: Int = 90,
     val monthlyBudgetCents: Long = 500000L,
     val activeLedgerId: Long = 1L,
-    val floatingConfirmEnabled: Boolean = false
+    val floatingConfirmEnabled: Boolean = false,
+    val keepAliveForegroundEnabled: Boolean = false
 )
 
 data class CategoryStat(

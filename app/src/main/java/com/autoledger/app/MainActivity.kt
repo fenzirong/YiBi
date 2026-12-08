@@ -416,7 +416,11 @@ private fun AutoLedgerRoot(
                             quickRecordVisible = true
                         },
                         onPickReceiptImage = launchReceiptPicker,
-                        onTestDeepLink = viewModel::handleDeepLink
+                        onTestDeepLink = viewModel::handleDeepLink,
+                        onToggleKeepAlive = { enabled ->
+                            viewModel.setKeepAliveEnabled(context, enabled)
+                        },
+                        onRebindListener = { viewModel.rebindNotificationListener(context) }
                     )
                 }
             }

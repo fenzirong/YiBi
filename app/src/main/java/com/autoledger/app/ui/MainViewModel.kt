@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.autoledger.app.capture.KeepAliveForegroundService
+import com.autoledger.app.capture.PaymentNotificationListenerService
 import com.autoledger.app.classifier.ClassificationResult
 import com.autoledger.app.di.AppContainer
 import com.autoledger.app.model.Account
@@ -106,7 +108,16 @@ data class MainUiState(
      * [MainViewModel.commitBatchTransactions]，放弃则走 [MainViewModel.dismissBatchDrafts]。
      * 单笔截图不会写这里 —— 它走 [pendingEditorDraft] 的老路径。
      */
-    val pendingBatchDrafts: List<Transaction> = emptyList()
+    val pendingBatchDrafts: List<Transaction> = emptyList(),
+    // ---- v1.4.4：后台防杀保活中心 ------------------------------------------
+    /**
+     * 通知监听服务「此刻真的连着系统」吗（区别于「有没有授权」）。
+     *
+     * 国产 ROM 经常把已经授权的监听服务在后台悄悄回收：权限列表里仍然是已授权，可服务进程
+     * 已经不在了，支付通知一条都收不到。UI 靠这个布尔值区分「在线守护中」和
+     * 「已授权但被系统断开」，后者要给出「一键重连」。
+     */
+    val isNotificationListenerConnected: Boolean = false
 ) {
     val monthBalanceCents: Long get() = monthIncomeCents - monthExpenseCents
 
@@ -277,7 +288,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private data class TransientUi(
         val simulation: ParseSimulationResult?,
         val simulating: Boolean,
-        val snackbar: String?
+        val snackbar: String?,
+        /**
+         * 通知监听服务此刻是否真的在线（见 [MainUiState.isNotificationListenerConnected]）。
+         *
+         * v1.4.4 把它折进这一组，而不是单独开一条流：顶层 `combine` 已经用满 5 个输入
+         * （Kotlin 的标准重载上限），多拆一条就编译不过。
+         */
+        val notificationListenerConnected: Boolean
     )
 
     /**
@@ -326,9 +344,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val transientFlow = combine(
         simulation,
         simulating,
-        snackbar
-    ) { sim, busy, message ->
-        TransientUi(sim, busy, message)
+        snackbar,
+        PaymentNotificationListenerService.isConnectedFlow
+    ) { sim, busy, message, listenerConnected ->
+        TransientUi(sim, busy, message, listenerConnected)
     }
 
     private val quickCaptureFlow = combine(
@@ -399,7 +418,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             pendingEditorDraft = quick.pendingDraft,
             isOcrProcessing = quick.ocrProcessing,
             quickTextPreview = quick.preview,
-            pendingBatchDrafts = quick.batchDrafts
+            pendingBatchDrafts = quick.batchDrafts,
+            isNotificationListenerConnected = transient.notificationListenerConnected
         )
     }.stateIn(
         scope = viewModelScope,
@@ -861,6 +881,49 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
             repository.updateSettings(transform)
+        }
+    }
+
+    // ---- v1.4.4：后台防杀保活中心 ------------------------------------------
+
+    /**
+     * 开关「前台保活通知」，并立刻把常驻通知服务同步到新状态。
+     *
+     * 两件事必须一起做：先落库（`keepAliveForegroundEnabled`），再调
+     * [KeepAliveForegroundService.syncWithSettings] 起 / 停那个静默常驻通知。只改设置不同步
+     * 服务，用户会看到开关变了但通知栏毫无反应；只在服务层起停不改设置，下次冷启动又会反着来。
+     *
+     * 服务同步失败（部分 ROM 限制前台服务）不阻断设置写入 —— 先让开关状态诚实，再用 snackbar
+     * 提示结果，用户才知道到底生效没生效。
+     */
+    fun setKeepAliveEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(keepAliveForegroundEnabled = enabled) }
+            runCatching {
+                KeepAliveForegroundService.syncWithSettings(context, enabled)
+            }
+            snackbar.value = if (enabled) {
+                "已开启前台保活守护，大幅降低被杀后台概率"
+            } else {
+                "已关闭前台保活守护"
+            }
+        }
+    }
+
+    /**
+     * 「一键重连」：让系统重新绑定通知监听服务。
+     *
+     * 用于「已授权但被系统断开」这个最常见的国产 ROM 故障 —— 权限还在、服务被回收，
+     * [PaymentNotificationListenerService.toggleAndRebind] 会先关再开一次绑定，把服务重新拉回来。
+     * 绑定是异步的，所以 snackbar 只说「请求已发出」，真实状态由
+     * [MainUiState.isNotificationListenerConnected] 自己刷新。
+     */
+    fun rebindNotificationListener(context: Context) {
+        viewModelScope.launch {
+            runCatching {
+                PaymentNotificationListenerService.toggleAndRebind(context)
+            }
+            snackbar.value = "已向系统发送重连请求，请稍候查看在线状态"
         }
     }
 

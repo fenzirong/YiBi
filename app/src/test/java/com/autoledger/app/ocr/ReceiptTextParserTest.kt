@@ -420,7 +420,7 @@ class ReceiptTextParserTest {
     fun `three stacked alipay pay assistant cards each yield exactly one bill`() {
         val bills = parser.parseAll(threeCardAlipayFeed, winterNow)
 
-        assertEquals("应切出 3 张卡，实际：${bills.map { it.merchant }}", 3, bills.size)
+        assertEquals(3, bills.size)
 
         // 金额必须逐卡精确，且绝不是 0.36 / 36 分这种噪声
         assertEquals(listOf(314L, 1484L, 2840L), bills.map { it.amountCents })
@@ -547,6 +547,7 @@ class ReceiptTextParserTest {
         assertEquals(TransactionType.TRANSFER, bill.type)
         assertEquals(PaymentChannel.WECHAT, bill.channel)
         assertEquals("零钱通转出到零钱", bill.merchant)
+        assertEquals("微信零钱通", bill.accountName)
     }
 
     @Test
