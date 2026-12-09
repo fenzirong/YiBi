@@ -81,7 +81,7 @@ class FakeLedgerRepository(
     override fun observeRecurringTemplates(): Flow<List<RecurringTemplate>> =
         flowOf(templateStore.toList())
 
-    override suspend fun observeCategoryBudgets(): Flow<List<CategoryBudget>> = flowOf(budgetStore.toList())
+    override fun observeCategoryBudgets(): Flow<List<CategoryBudget>> = flowOf(budgetStore.toList())
 
     override fun observeOwnedItems(): Flow<List<OwnedItem>> = flowOf(ownedItemStore.toList())
 
