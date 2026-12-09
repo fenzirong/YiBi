@@ -168,6 +168,14 @@ fun ItemsScreen(
 
     val alertCount = summary.warrantySoonCount + summary.expiringSoonCount
 
+    val locationGroups = remember(ownedItems) {
+        ownedItems
+            .filter { it.status == ItemStatus.IN_USE || it.status == ItemStatus.IDLE }
+            .groupBy { it.storageLocation.trim().ifBlank { NO_LOCATION_LABEL } }
+            .toList()
+            .sortedBy { entry -> entry.first }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(bottom = 120.dp)
@@ -325,14 +333,7 @@ fun ItemsScreen(
             }
 
             ItemPane.LOCATION -> {
-                val groups = remember(ownedItems) {
-                    ownedItems
-                        .filter { it.status == ItemStatus.IN_USE || it.status == ItemStatus.IDLE }
-                        .groupBy { it.storageLocation.trim().ifBlank { NO_LOCATION_LABEL } }
-                        .toList()
-                        .sortedBy { entry -> entry.first }
-                }
-                if (groups.isEmpty()) {
+                if (locationGroups.isEmpty()) {
                     item {
                         EmptyState(
                             icon = Icons.Rounded.Search,
@@ -343,7 +344,7 @@ fun ItemsScreen(
                         )
                     }
                 } else {
-                    items(items = groups, key = { entry -> "loc-${entry.first}" }) { entry ->
+                    items(items = locationGroups, key = { entry -> "loc-${entry.first}" }) { entry ->
                         LocationGroupCard(
                             location = entry.first,
                             rows = entry.second,

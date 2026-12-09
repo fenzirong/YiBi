@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.flowOf
  * 只实现真正会被调用的语义，其余方法保持无副作用：
  *  - [insertTransaction] / [insertRecurringTemplate] 会分配自增 id 并记录快照
  *  - [updateRecurringTemplate] 会就地替换并记录快照
+ *  - 归物本：`insertOwnedItem` / `insertWishItem` 同样分配自增 id，[incrementItemUsage] 复刻
+ *    `OwnedItemDao.incrementUsage` 的「在原值上加一」语义
  *  - 所有 `observeXxx` 一次性发射当前快照（测试不用收集流）
  */
 class FakeLedgerRepository(

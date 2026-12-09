@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.Flow
  *  - accounts:     `sortOrder ASC`, then `id ASC`
  *  - ledgers:      `id ASC` (insertion order; the built-ins stay 1, 2)
  *  - templates:    `nextRunEpochDay ASC` (the soonest due first), then `id ASC`
- *  - owned items:  status priority (`IN_USE` -> `IDLE` -> `RETIRED` -> `SOLD`), then `purchaseEpochDay DESC`
+ *  - owned items:  `purchaseEpochDay DESC`, then `id DESC` (status grouping is a UI concern)
  *  - wish items:   `purchased ASC`, then `desireLevel DESC`, then `createdEpochDay DESC`
  *
  * Seeding inserts use `OR IGNORE` (`OnConflictStrategy.IGNORE`) so re-running
@@ -319,37 +319,21 @@ interface CategoryBudgetDao {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * [OwnedItemDao] 的 `SELECT` 常量。
- *
- * `@Query` 只接受编译期常量，所以排序逻辑在这里写死一次，由两个读方法共用 —— 流式与一次性快照
- * 的顺序一旦不一致，界面会在「滚动中刷新」的瞬间跳行。
- */
-private const val OWNED_ITEM_SELECT: String =
-    "SELECT * FROM owned_items ORDER BY " +
-        "CASE status " +
-        "WHEN 'IN_USE' THEN 0 " +
-        "WHEN 'IDLE' THEN 1 " +
-        "WHEN 'RETIRED' THEN 2 " +
-        "WHEN 'SOLD' THEN 3 " +
-        "ELSE 4 END ASC, " +
-        "purchaseEpochDay DESC, id DESC"
-
-/**
  * 「已经买下的东西」。
  *
- * 排序即契约：内置物品按 `status` 的**使用优先级**分组展示（服役中 -> 闲置 -> 已退役 -> 已出二手，
- * 写死的 `CASE` 而不是字典序，否则 `IDLE` 会跑到 `IN_USE` 前面），组内按购买日倒序 —— 最近买的
- * 先出现，正好是「我上个月到底花了多少钱」的阅读顺序。`id DESC` 打破同日并列，保证每次发射稳定。
+ * 排序即契约：**最近买的先出现**（`purchaseEpochDay DESC`），`id DESC` 打破同日并列，保证每次
+ * 发射顺序稳定、不会在两帧之间跳行。状态分组（服役中 -> 闲置 -> 已退役 -> 已出二手）交给界面做
+ * （`ItemsScreen` 里有 `statusRank`）：那是展示口径，会随设计调整，不该固化进 SQL 让每次改版都动库。
  */
 @Dao
 interface OwnedItemDao {
 
-    /** 全部物品，服役中优先、再按购买日倒序。任何写入 / 更新 / 删除都会重新发射。 */
-    @Query(OWNED_ITEM_SELECT)
+    /** 全部物品，购买日倒序。任何写入 / 更新 / 删除都会重新发射。 */
+    @Query("SELECT * FROM owned_items ORDER BY purchaseEpochDay DESC, id DESC")
     fun observeAll(): Flow<List<OwnedItemEntity>>
 
     /** 一次性快照，顺序同 [observeAll] —— 备份导出与组合汇总用稳定列表而不是流。 */
-    @Query(OWNED_ITEM_SELECT)
+    @Query("SELECT * FROM owned_items ORDER BY purchaseEpochDay DESC, id DESC")
     suspend fun getAll(): List<OwnedItemEntity>
 
     /** 插入一件物品并返回自增主键。 */
