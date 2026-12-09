@@ -6,8 +6,12 @@ import com.autoledger.app.model.CaptureSource
 import com.autoledger.app.model.Category
 import com.autoledger.app.model.CategoryBudget
 import com.autoledger.app.model.ClassificationRule
+import com.autoledger.app.model.ItemCategory
+import com.autoledger.app.model.ItemCostMode
+import com.autoledger.app.model.ItemStatus
 import com.autoledger.app.model.LedgerBook
 import com.autoledger.app.model.LedgerRepositoryContract
+import com.autoledger.app.model.OwnedItem
 import com.autoledger.app.model.PaymentChannel
 import com.autoledger.app.model.RecurrenceFrequency
 import com.autoledger.app.model.RecurringTemplate
@@ -15,6 +19,7 @@ import com.autoledger.app.model.ReimbursementStatus
 import com.autoledger.app.model.RuleMatchType
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.model.TransactionType
+import com.autoledger.app.model.WishItem
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -32,8 +37,12 @@ import java.time.Instant
  *
  *  - 账本 / 账户 / 自定义分类 / 规则 / 预算 / 周期模板：按 id 优先、其次按名字判重，已有的跳过
  *  - 账单：指纹或「时间 + 金额 + 商户」命中即跳过（见 [DuplicateIndex]）
+ *  - 归物本物品：按「名字 + 购买日」判重；心愿按「名字 + 念头出现日」判重
  *  - 所有外键（`ledgerId` / `accountId` / `categoryId`）经过 id 映射表重写，
  *    导入后不会指向不存在的行
+ *
+ * 归物本是 v1.5.0 才有的段落：v1 备份里既没有 `ownedItems` 也没有 `wishItems`，
+ * 两段都用 `optJSONArray` 读取，缺失时安静跳过，所以旧备份仍然完整可恢复。
  */
 class JsonBackupManager(private val repository: LedgerRepositoryContract) {
 
@@ -48,6 +57,8 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
         val budgets = repository.getAllCategoryBudgets()
         val templates = repository.getAllRecurringTemplates()
         val transactions = repository.getAllTransactions()
+        val ownedItems = repository.getAllOwnedItems()
+        val wishItems = repository.getAllWishItems()
 
         val root = JSONObject()
         root.put("schemaVersion", SCHEMA_VERSION)
@@ -81,6 +92,15 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
         val transactionArray = JSONArray()
         transactions.forEach { transactionArray.put(it.toJson()) }
         root.put("transactions", transactionArray)
+
+        // 归物本：v1.5.0 起导出。旧版 App 读到未知键会忽略，因此加段不算破坏性变更。
+        val ownedItemArray = JSONArray()
+        ownedItems.forEach { ownedItemArray.put(it.toJson()) }
+        root.put("ownedItems", ownedItemArray)
+
+        val wishItemArray = JSONArray()
+        wishItems.forEach { wishItemArray.put(it.toJson()) }
+        root.put("wishItems", wishItemArray)
 
         return root.toString(JSON_INDENT_SPACES)
     }
@@ -131,6 +151,9 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
                 ledgerMap,
                 counters
             )
+            // 归物本：旧备份里没有这两个键，optJSONArray 返回 null，直接跳过 —— 向后兼容。
+            restoreOwnedItems(root.optJSONArray("ownedItems"), counters)
+            restoreWishItems(root.optJSONArray("wishItems"), counters)
             buildSummary(counters)
         } catch (e: Exception) {
             "恢复中断：${e.message ?: e.javaClass.simpleName}"
@@ -416,6 +439,92 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
         }
     }
 
+    // ------------------------------------------------------------------ 归物本
+
+    /**
+     * 恢复「已经买下的东西」。
+     *
+     * 判重键是 **名字 + 购买日**：同一件东西不可能在同一个日期买两次，而这个组合又足够宽松 ——
+     * 用户换手机前的 `降噪耳机 2024-05-11` 与换机后的同一条会被认成同一件，不会变成两条。
+     *
+     * `linkedTransactionId` 不跟着搬：账单在恢复时是重新插入的（可能拿到新的 id），旧 id 已经指向
+     * 另一条记录，指向错账单比指向空更糟。关联关系在归物本里重建一次即可。
+     */
+    private suspend fun restoreOwnedItems(array: JSONArray?, counters: RestoreCounters) {
+        if (array == null) return
+        val existing = repository.getAllOwnedItems()
+        val seen = existing.mapTo(mutableSetOf()) { it.dedupeKey() }
+
+        for (index in 0 until array.length()) {
+            val json = array.optJSONObject(index) ?: continue
+            val name = json.optString("name", "")
+            if (name.isBlank()) continue
+
+            // 缺失的购买日退化成 0 而不是「今天」：0 会让这件东西显示成天价每日成本，
+            // 用户一眼就能看出「这条数据有问题」，比悄悄补上今天更诚实。
+            val purchaseEpochDay = json.optLong("purchaseEpochDay", 0L)
+
+            val item = OwnedItem(
+                name = name,
+                brand = json.optString("brand", ""),
+                category = enumOrDefault(json.optString("category", ""), ItemCategory.DIGITAL),
+                status = enumOrDefault(json.optString("status", ""), ItemStatus.IN_USE),
+                costMode = enumOrDefault(json.optString("costMode", ""), ItemCostMode.BY_DAY),
+                purchasePriceCents = json.optLong("purchasePriceCents", 0L),
+                extraCostCents = json.optLong("extraCostCents", 0L),
+                resalePriceCents = json.optLong("resalePriceCents", 0L),
+                purchaseEpochDay = purchaseEpochDay,
+                retireEpochDay = json.optNullableLong("retireEpochDay"),
+                warrantyEndEpochDay = json.optNullableLong("warrantyEndEpochDay"),
+                expiryEpochDay = json.optNullableLong("expiryEpochDay"),
+                usageCount = json.optInt("usageCount", 0),
+                lastUsedEpochDay = json.optNullableLong("lastUsedEpochDay"),
+                storageLocation = json.optString("storageLocation", ""),
+                tags = json.optJSONArray("tags").toStringList(),
+                photoPath = json.optNullableString("photoPath"),
+                linkedTransactionId = null,
+                note = json.optString("note", "")
+            )
+            if (!seen.add(item.dedupeKey())) continue
+
+            repository.insertOwnedItem(item)
+            counters.ownedItems++
+        }
+    }
+
+    /**
+     * 恢复心愿清单。
+     *
+     * 判重键是 **名字 + 念头出现日**：用户在冷静期里反复添加同一个念头是很常见的操作，
+     * 靠名字单独判重会把「去年想要、今年还想要」压成一条，而靠 id 判重又完全失效（新库 id 全变）。
+     */
+    private suspend fun restoreWishItems(array: JSONArray?, counters: RestoreCounters) {
+        if (array == null) return
+        val existing = repository.getAllWishItems()
+        val seen = existing.mapTo(mutableSetOf()) { it.dedupeKey() }
+
+        for (index in 0 until array.length()) {
+            val json = array.optJSONObject(index) ?: continue
+            val name = json.optString("name", "")
+            if (name.isBlank()) continue
+
+            val item = WishItem(
+                name = name,
+                category = enumOrDefault(json.optString("category", ""), ItemCategory.DIGITAL),
+                estimatedPriceCents = json.optLong("estimatedPriceCents", 0L),
+                desireLevel = json.optInt("desireLevel", DEFAULT_DESIRE_LEVEL),
+                coolingDays = json.optInt("coolingDays", DEFAULT_COOLING_DAYS),
+                createdEpochDay = json.optLong("createdEpochDay", 0L),
+                purchased = json.optBoolean("purchased", false),
+                note = json.optString("note", "")
+            )
+            if (!seen.add(item.dedupeKey())) continue
+
+            repository.insertWishItem(item)
+            counters.wishItems++
+        }
+    }
+
     // ------------------------------------------------------------------ 汇总文案
 
     private fun buildSummary(counters: RestoreCounters): String {
@@ -427,6 +536,8 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
         if (counters.budgets > 0) parts.add("${counters.budgets} 个预算")
         if (counters.recurring > 0) parts.add("${counters.recurring} 个周期模板")
         if (counters.transactions > 0) parts.add("${counters.transactions} 条账单")
+        if (counters.ownedItems > 0) parts.add("${counters.ownedItems} 件物品")
+        if (counters.wishItems > 0) parts.add("${counters.wishItems} 条心愿")
 
         if (parts.isEmpty()) {
             val suffix = if (counters.skippedTransactions > 0) {
@@ -540,9 +651,54 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
         put("reimbursementStatus", reimbursementStatus.name)
     }
 
+    private fun OwnedItem.toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("brand", brand)
+        put("category", category.name)
+        put("status", status.name)
+        put("costMode", costMode.name)
+        put("purchasePriceCents", purchasePriceCents)
+        put("extraCostCents", extraCostCents)
+        put("resalePriceCents", resalePriceCents)
+        put("purchaseEpochDay", purchaseEpochDay)
+        put("retireEpochDay", retireEpochDay ?: JSONObject.NULL)
+        put("warrantyEndEpochDay", warrantyEndEpochDay ?: JSONObject.NULL)
+        put("expiryEpochDay", expiryEpochDay ?: JSONObject.NULL)
+        put("usageCount", usageCount)
+        put("lastUsedEpochDay", lastUsedEpochDay ?: JSONObject.NULL)
+        put("storageLocation", storageLocation)
+
+        val tagArray = JSONArray()
+        tags.forEach { tagArray.put(it) }
+        put("tags", tagArray)
+
+        put("photoPath", photoPath ?: JSONObject.NULL)
+        put("linkedTransactionId", linkedTransactionId ?: JSONObject.NULL)
+        put("note", note)
+    }
+
+    private fun WishItem.toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("category", category.name)
+        put("estimatedPriceCents", estimatedPriceCents)
+        put("desireLevel", desireLevel)
+        put("coolingDays", coolingDays)
+        put("createdEpochDay", createdEpochDay)
+        put("purchased", purchased)
+        put("note", note)
+    }
+
     /** 规则去重键：关键字 + 目标分类 + 通道限定。 */
     private fun ClassificationRule.dedupeKey(): String =
         keyword.trim() + "#" + categoryId + "#" + (channelFilter?.name ?: "-")
+
+    /** 物品去重键：名字 + 购买日（同一件东西不会在同一天买两次）。 */
+    private fun OwnedItem.dedupeKey(): String = name.trim() + "#" + purchaseEpochDay
+
+    /** 心愿去重键：名字 + 念头出现日。 */
+    private fun WishItem.dedupeKey(): String = name.trim() + "#" + createdEpochDay
 
     /** 缺失 / 显式 `null` 都返回 `null`，避免把 `0` 当成合法值。 */
     private fun JSONObject.optNullableLong(key: String): Long? {
@@ -588,11 +744,22 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
         var recurring: Int = 0
         var transactions: Int = 0
         var skippedTransactions: Int = 0
+        var ownedItems: Int = 0
+        var wishItems: Int = 0
     }
 
     companion object {
 
-        const val SCHEMA_VERSION: Int = 1
+        /**
+         * 备份格式版本。
+         *
+         *  - `1` — 账本 / 账户 / 分类 / 规则 / 预算 / 模板 / 账单
+         *  - `2` — 追加 `ownedItems` / `wishItems`（归物本）
+         *
+         * 恢复是**向上兼容**的：`version <= SCHEMA_VERSION` 一律接受，所以 v1 的旧备份照样能恢复，
+         * 只是没有物品数据；`version > SCHEMA_VERSION` 才拒绝（新备份给旧 App 读会丢字段）。
+         */
+        const val SCHEMA_VERSION: Int = 2
 
         const val APP_NAME: String = "YiBi"
 
@@ -603,5 +770,11 @@ class JsonBackupManager(private val repository: LedgerRepositoryContract) {
         private const val DEFAULT_COLOR: Long = 0xFF00897B
 
         private const val DEFAULT_CATEGORY_COLOR: Long = 0xFF607D8B
+
+        /** 与 [WishItem.desireLevel] 的默认值保持一致。 */
+        private const val DEFAULT_DESIRE_LEVEL = 3
+
+        /** 与 [WishItem.coolingDays] 的默认值保持一致。 */
+        private const val DEFAULT_COOLING_DAYS = 7
     }
 }

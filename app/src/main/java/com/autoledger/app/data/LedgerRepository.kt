@@ -7,10 +7,12 @@ import com.autoledger.app.model.CategoryBudget
 import com.autoledger.app.model.ClassificationRule
 import com.autoledger.app.model.LedgerBook
 import com.autoledger.app.model.LedgerRepositoryContract
+import com.autoledger.app.model.OwnedItem
 import com.autoledger.app.model.RecurringTemplate
 import com.autoledger.app.model.ReimbursementStatus
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.model.TransactionType
+import com.autoledger.app.model.WishItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -60,6 +62,10 @@ class LedgerRepository(
     private val recurringDao: RecurringTemplateDao = database.recurringTemplateDao()
 
     private val budgetDao: CategoryBudgetDao = database.categoryBudgetDao()
+
+    private val ownedItemDao: OwnedItemDao = database.ownedItemDao()
+
+    private val wishItemDao: WishItemDao = database.wishItemDao()
 
     // ---------------------------------------------------------------------------------------
     // Observation
@@ -281,6 +287,50 @@ class LedgerRepository(
     }
 
     override suspend fun deleteCategoryBudget(id: Long) = budgetDao.deleteById(id)
+
+    // ---------------------------------------------------------------------------------------
+    // 归物本 · owned items & wish list
+    // ---------------------------------------------------------------------------------------
+
+    override fun observeOwnedItems(): Flow<List<OwnedItem>> =
+        ownedItemDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
+    override fun observeWishItems(): Flow<List<WishItem>> =
+        wishItemDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
+    override suspend fun getAllOwnedItems(): List<OwnedItem> = ownedItemDao.getAll().map { it.toDomain() }
+
+    /**
+     * 插入一件物品并返回它的新 id。
+     *
+     * 这里刻意**不**顺手建一条支出账单：归物本记录的往往是很久以前买的东西，倒推一条今天的支出
+     * 会把当期账目弄脏。想关联时由界面把已有的 `linkedTransactionId` 填进来。
+     */
+    override suspend fun insertOwnedItem(item: OwnedItem): Long =
+        ownedItemDao.insert(item.toEntity())
+
+    override suspend fun updateOwnedItem(item: OwnedItem) = ownedItemDao.update(item.toEntity())
+
+    /** 删除一件物品；`id` 不存在时是无操作（[OwnedItemDao.deleteById] 的 `DELETE` 天然幂等）。 */
+    override suspend fun deleteOwnedItem(id: Long) = ownedItemDao.deleteById(id)
+
+    /**
+     * 「打卡一次」：次数 +1 并记下最近使用日。
+     *
+     * 走 SQL 的 `usageCount = usageCount + 1`（见 [OwnedItemDao.incrementUsage]），所以连点两下就是
+     * 两次，不会被「读出来 -> 加一 -> 写回去」的竞态吃掉一次。
+     */
+    override suspend fun incrementItemUsage(id: Long, usedEpochDay: Long) {
+        ownedItemDao.incrementUsage(id, usedEpochDay)
+    }
+
+    override suspend fun getAllWishItems(): List<WishItem> = wishItemDao.getAll().map { it.toDomain() }
+
+    override suspend fun insertWishItem(item: WishItem): Long = wishItemDao.insert(item.toEntity())
+
+    override suspend fun updateWishItem(item: WishItem) = wishItemDao.update(item.toEntity())
+
+    override suspend fun deleteWishItem(id: Long) = wishItemDao.deleteById(id)
 
     // ---------------------------------------------------------------------------------------
     // Seeding & maintenance

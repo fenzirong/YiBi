@@ -54,7 +54,15 @@ class KeepAliveForegroundService : Service() {
             }
         }.isSuccess
 
-        if (promoted && PermissionHelper.isNotificationListenerEnabled(this)) {
+        if (!promoted) {
+            // 前台化失败（后台启动限制 / ROM 拒绝 specialUse / 缺权限）时必须立刻停掉自己：一旦
+            // startForegroundService 被调用而 5 秒内没有 startForeground，系统会直接抛
+            // ForegroundServiceDidNotStartInTimeException 杀掉进程，吞掉异常救不了。
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (PermissionHelper.isNotificationListenerEnabled(this)) {
             // 前台服务刚拉起时进程还活着，但监听器可能已被解绑，顺着这次机会要一次重绑。
             PaymentNotificationListenerService.requestRebindService(this)
         }

@@ -13,8 +13,8 @@ android {
         applicationId = "com.autoledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.4.4"
+        versionCode = 9
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh", "zh-rCN", "en")

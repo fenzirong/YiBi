@@ -263,3 +263,101 @@ data class ParseSimulationResult(
     val matchedCategoryName: String? = null,
     val matchedRuleDescription: String? = null
 )
+
+// ============================================================================
+// 归物本 (Personal Belongings, Depreciation, Cost-Per-Day/Use, Warranty & Wish)
+// ============================================================================
+
+enum class ItemCategory(val displayName: String, val iconName: String, val colorHex: Long, val defaultLifespanDays: Int) {
+    DIGITAL("数码电子", "devices", 0xFF1E88E5, 1095),
+    APPLIANCE("家具家电", "home", 0xFF00897B, 2190),
+    CLOTHING("衣物鞋包", "shopping_bag", 0xFF8E24AA, 730),
+    BEAUTY("美妆护肤", "spa", 0xFFEC407A, 365),
+    SPORTS("运动户外", "fitness_center", 0xFF43A047, 1095),
+    BOOK_HOBBY("书籍潮玩", "school", 0xFFFB8C00, 1825),
+    DAILY("日用消耗", "shopping_cart", 0xFF26A69A, 180),
+    OTHER("其他物品", "category", 0xFF607D8B, 730)
+}
+
+enum class ItemStatus(val displayName: String) {
+    IN_USE("服役中"),
+    IDLE("闲置中"),
+    RETIRED("已退役"),
+    SOLD("已出二手")
+}
+
+enum class ItemCostMode(val displayName: String) {
+    BY_DAY("按天摊销"),
+    BY_USE("按次打卡")
+}
+
+data class OwnedItem(
+    val id: Long = 0,
+    val name: String,
+    val brand: String = "",
+    val category: ItemCategory = ItemCategory.DIGITAL,
+    val status: ItemStatus = ItemStatus.IN_USE,
+    val costMode: ItemCostMode = ItemCostMode.BY_DAY,
+    val purchasePriceCents: Long,
+    val extraCostCents: Long = 0L,
+    val resalePriceCents: Long = 0L,
+    val purchaseEpochDay: Long,
+    val retireEpochDay: Long? = null,
+    val warrantyEndEpochDay: Long? = null,
+    val expiryEpochDay: Long? = null,
+    val usageCount: Int = 0,
+    val lastUsedEpochDay: Long? = null,
+    val storageLocation: String = "",
+    val tags: List<String> = emptyList(),
+    val photoPath: String? = null,
+    val linkedTransactionId: Long? = null,
+    val note: String = ""
+)
+
+data class WishItem(
+    val id: Long = 0,
+    val name: String,
+    val category: ItemCategory = ItemCategory.DIGITAL,
+    val estimatedPriceCents: Long,
+    val desireLevel: Int = 3,
+    val coolingDays: Int = 7,
+    val createdEpochDay: Long,
+    val purchased: Boolean = false,
+    val note: String = ""
+)
+
+data class ItemMetrics(
+    val item: OwnedItem,
+    val totalInputCents: Long,
+    val netCostCents: Long,
+    val serviceDays: Long,
+    val dailyCostCents: Long,
+    val perUseCostCents: Long,
+    val estimatedValueCents: Long,
+    val depreciationRatio: Float,
+    val warrantyDaysLeft: Long? = null,
+    val expiryDaysLeft: Long? = null
+)
+
+data class ItemCategoryStat(
+    val category: ItemCategory,
+    val count: Int,
+    val totalValueCents: Long,
+    val percentage: Float
+)
+
+data class ItemPortfolioSummary(
+    val totalCount: Int = 0,
+    val inUseCount: Int = 0,
+    val idleCount: Int = 0,
+    val retiredCount: Int = 0,
+    val totalPurchaseCents: Long = 0L,
+    val totalEstimatedValueCents: Long = 0L,
+    val totalNetCostCents: Long = 0L,
+    val totalResaleCents: Long = 0L,
+    val combinedDailyCostCents: Long = 0L,
+    val expiringSoonCount: Int = 0,
+    val warrantySoonCount: Int = 0,
+    val itemMetrics: List<ItemMetrics> = emptyList(),
+    val categoryStats: List<ItemCategoryStat> = emptyList()
+)

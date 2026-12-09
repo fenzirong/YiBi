@@ -60,6 +60,19 @@ interface LedgerRepositoryContract {
 
     // Reimbursement quick action
     suspend fun markReimbursed(transactionId: Long)
+
+    // 归物本 (Owned Items & Wish List)
+    fun observeOwnedItems(): Flow<List<OwnedItem>>
+    fun observeWishItems(): Flow<List<WishItem>>
+    suspend fun getAllOwnedItems(): List<OwnedItem>
+    suspend fun insertOwnedItem(item: OwnedItem): Long
+    suspend fun updateOwnedItem(item: OwnedItem)
+    suspend fun deleteOwnedItem(id: Long)
+    suspend fun incrementItemUsage(id: Long, usedEpochDay: Long)
+    suspend fun getAllWishItems(): List<WishItem>
+    suspend fun insertWishItem(item: WishItem): Long
+    suspend fun updateWishItem(item: WishItem)
+    suspend fun deleteWishItem(id: Long)
 }
 
 interface AutoRecordHandler {

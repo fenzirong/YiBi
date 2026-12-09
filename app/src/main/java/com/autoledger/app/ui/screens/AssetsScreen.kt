@@ -1,5 +1,6 @@
 package com.autoledger.app.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +58,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.autoledger.app.model.Account
 import com.autoledger.app.model.AccountType
+import com.autoledger.app.model.ItemStatus
+import com.autoledger.app.model.OwnedItem
 import com.autoledger.app.model.Transaction
+import com.autoledger.app.model.WishItem
 import com.autoledger.app.ui.MainUiState
 import com.autoledger.app.ui.components.EmptyState
 import com.autoledger.app.ui.components.colorFromHex
@@ -68,7 +73,11 @@ import com.autoledger.app.ui.theme.WarmAccent
 import kotlin.math.roundToLong
 
 /**
- * 资产 tab: net worth hero, account cards (assets / liabilities) and the reimbursement inbox.
+ * 资产 tab: two segments behind one title.
+ *
+ *  - 资金账户: net worth hero, account cards (assets / liabilities) and the reimbursement inbox;
+ *  - 归物本: v1.5.0 belongings ledger (see [ItemsScreen]) — 实物估值、日均成本、收纳位置、
+ *    保修 / 有效期提醒与心愿单。
  *
  * Balance convention (see `LedgerRepository`): asset accounts hold "money you have", liability
  * accounts hold "money you owe". Both are positive numbers in their own sense, so
@@ -81,100 +90,59 @@ fun AssetsScreen(
     onUpdateAccountBalance: (Account, Long) -> Unit,
     onDeleteAccount: (Long) -> Unit,
     onTransfer: (fromAccountId: Long, toAccountId: Long, amountCents: Long, note: String) -> Unit,
-    onMarkReimbursed: (Long) -> Unit
+    onMarkReimbursed: (Long) -> Unit,
+    onSaveOwnedItem: (OwnedItem, Boolean) -> Unit = { _, _ -> },
+    onDeleteOwnedItem: (Long) -> Unit = {},
+    onCheckInOwnedItem: (Long) -> Unit = {},
+    onRetireOrSellOwnedItem: (OwnedItem, ItemStatus, Long, Long, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onSaveWishItem: (WishItem) -> Unit = {},
+    onDeleteWishItem: (Long) -> Unit = {},
+    onConvertWishToOwnedItem: (WishItem, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onCopyItemPhoto: (Uri) -> String? = { null }
 ) {
     var addDialogVisible by remember { mutableStateOf(false) }
     var transferDialogVisible by remember { mutableStateOf(false) }
     var balanceTarget by remember { mutableStateOf<Account?>(null) }
+    var segment by rememberSaveable { mutableStateOf(0) }
 
     val assets = state.assetAccounts
     val liabilities = state.liabilityAccounts
     val accountCount = assets.size + liabilities.size
+    val itemCount = state.ownedItems.size
 
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = 108.dp)
-    ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "资产",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "$accountCount 个账户 · ${state.activeLedgerName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        AssetsSegmentHeader(
+            segment = segment,
+            accountCount = accountCount,
+            itemCount = itemCount,
+            activeLedgerName = state.activeLedgerName,
+            onSelect = { segment = it }
+        )
 
-        item { Spacer(Modifier.height(12.dp)) }
-
-        item {
-            NetWorthHero(
-                state = state,
-                onAddAccount = { addDialogVisible = true },
-                onTransfer = {
-                    if (accountCount >= 2) transferDialogVisible = true
-                }
-            )
-        }
-
-        item { Spacer(Modifier.height(16.dp)) }
-
-        if (accountCount == 0) {
-            item {
-                EmptyState(
-                    icon = Icons.Rounded.AccountBalanceWallet,
-                    title = "还没有账户",
-                    message = "添加微信零钱、储蓄卡或信用卡，净资产就能自动算出来。",
-                    actionLabel = "新增账户",
-                    onAction = { addDialogVisible = true }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (segment == 1) {
+                ItemsScreen(
+                    state = state,
+                    onSaveOwnedItem = onSaveOwnedItem,
+                    onDeleteOwnedItem = onDeleteOwnedItem,
+                    onCheckInOwnedItem = onCheckInOwnedItem,
+                    onRetireOrSellOwnedItem = onRetireOrSellOwnedItem,
+                    onSaveWishItem = onSaveWishItem,
+                    onDeleteWishItem = onDeleteWishItem,
+                    onConvertWishToOwnedItem = onConvertWishToOwnedItem,
+                    onCopyItemPhoto = onCopyItemPhoto
                 )
             }
-        } else {
-            if (assets.isNotEmpty()) {
-                item { GroupHeader("资产账户", assets.size) }
-                assets.forEach { account ->
-                    item(key = "asset-${account.id}") {
-                        AccountCard(
-                            account = account,
-                            onClick = { balanceTarget = account }
-                        )
-                    }
-                }
-            }
 
-            if (liabilities.isNotEmpty()) {
-                item { Spacer(Modifier.height(10.dp)) }
-                item { GroupHeader("负债账户", liabilities.size) }
-                liabilities.forEach { account ->
-                    item(key = "liability-${account.id}") {
-                        AccountCard(
-                            account = account,
-                            onClick = { balanceTarget = account }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (state.pendingReimbursementTransactions.isNotEmpty()) {
-            item { Spacer(Modifier.height(12.dp)) }
-            item {
-                ReimbursementCard(
-                    transactions = state.pendingReimbursementTransactions,
-                    totalCents = state.pendingReimbursementCents,
+            if (segment == 0) {
+                AssetsAccountsTab(
+                    state = state,
+                    accountCount = accountCount,
+                    assets = assets,
+                    liabilities = liabilities,
+                    onAddAccountClick = { addDialogVisible = true },
+                    onTransferClick = { if (accountCount >= 2) transferDialogVisible = true },
+                    onAccountClick = { balanceTarget = it },
                     onMarkReimbursed = onMarkReimbursed
                 )
             }
@@ -216,6 +184,222 @@ fun AssetsScreen(
             },
             onDismiss = { balanceTarget = null }
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 资金账户（原有净资产 / 账户 / 待报销列表）
+// ---------------------------------------------------------------------------
+
+/** 「资金账户」这一段的全部内容：净资产 hero、资产与负债账户卡片、待报销收件箱。 */
+@Composable
+private fun AssetsAccountsTab(
+    state: MainUiState,
+    accountCount: Int,
+    assets: List<Account>,
+    liabilities: List<Account>,
+    onAddAccountClick: () -> Unit,
+    onTransferClick: () -> Unit,
+    onAccountClick: (Account) -> Unit,
+    onMarkReimbursed: (Long) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 108.dp)
+    ) {
+        item {
+            NetWorthHero(
+                state = state,
+                onAddAccount = onAddAccountClick,
+                onTransfer = onTransferClick
+            )
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+
+        if (accountCount == 0) {
+            item {
+                EmptyState(
+                    icon = Icons.Rounded.AccountBalanceWallet,
+                    title = "还没有账户",
+                    message = "添加微信零钱、储蓄卡或信用卡，净资产就能自动算出来。",
+                    actionLabel = "新增账户",
+                    onAction = onAddAccountClick
+                )
+            }
+        } else {
+            if (assets.isNotEmpty()) {
+                item { GroupHeader("资产账户", assets.size) }
+                assets.forEach { account ->
+                    item(key = "asset-${account.id}") {
+                        AccountCard(
+                            account = account,
+                            onClick = { onAccountClick(account) }
+                        )
+                    }
+                }
+            }
+
+            if (liabilities.isNotEmpty()) {
+                item { Spacer(Modifier.height(10.dp)) }
+                item { GroupHeader("负债账户", liabilities.size) }
+                liabilities.forEach { account ->
+                    item(key = "liability-${account.id}") {
+                        AccountCard(
+                            account = account,
+                            onClick = { onAccountClick(account) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.pendingReimbursementTransactions.isNotEmpty()) {
+            item { Spacer(Modifier.height(12.dp)) }
+            item {
+                ReimbursementCard(
+                    transactions = state.pendingReimbursementTransactions,
+                    totalCents = state.pendingReimbursementCents,
+                    onMarkReimbursed = onMarkReimbursed
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 资金账户 / 归物本 分段切换
+// ---------------------------------------------------------------------------
+
+/**
+ * 资产 tab 的顶部标题与两段切换器。
+ *
+ * 资产从前只有「净资产 + 账户」一件事，v1.5.0 把归物本并进同一页：同一笔钱的两种视角 ——
+ * 账户里躺着多少，家里这些物件又值多少、每天花掉多少。两段切换共享一个标题区，
+ * 换段时只有下方内容换，标题不跳。
+ */
+@Composable
+private fun AssetsSegmentHeader(
+    segment: Int,
+    accountCount: Int,
+    itemCount: Int,
+    activeLedgerName: String,
+    onSelect: (Int) -> Unit
+) {
+    val title = if (segment == 0) "资产" else "归物本"
+    val subtitle = if (segment == 0) {
+        "$accountCount 个账户 · $activeLedgerName"
+    } else {
+        "$itemCount 件物品 · 闲置、折旧、保修都在这"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 14.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        AssetSegmentPill(segment = segment, itemCount = itemCount, onSelect = onSelect)
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun AssetSegmentPill(segment: Int, itemCount: Int, onSelect: (Int) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(15.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
+        Row(modifier = Modifier.padding(4.dp)) {
+            SegmentHalf(
+                label = "资金账户",
+                selected = segment == 0,
+                badgeCount = null,
+                onClick = { onSelect(0) },
+                modifier = Modifier.weight(1f)
+            )
+            SegmentHalf(
+                label = "归物本",
+                selected = segment == 1,
+                badgeCount = itemCount,
+                onClick = { onSelect(1) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentHalf(
+    label: String,
+    selected: Boolean,
+    badgeCount: Int?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.clickable { onClick() },
+        shape = RoundedCornerShape(11.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        shadowElevation = if (selected) 1.dp else 0.dp,
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        } else {
+            null
+        }
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            if (badgeCount != null && badgeCount > 0) {
+                Spacer(Modifier.width(5.dp))
+                Surface(
+                    shape = RoundedCornerShape(percent = 50),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
+                    }
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

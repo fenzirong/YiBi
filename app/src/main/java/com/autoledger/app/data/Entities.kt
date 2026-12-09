@@ -11,7 +11,11 @@ import com.autoledger.app.model.CaptureSource
 import com.autoledger.app.model.Category
 import com.autoledger.app.model.CategoryBudget
 import com.autoledger.app.model.ClassificationRule
+import com.autoledger.app.model.ItemCategory
+import com.autoledger.app.model.ItemCostMode
+import com.autoledger.app.model.ItemStatus
 import com.autoledger.app.model.LedgerBook
+import com.autoledger.app.model.OwnedItem
 import com.autoledger.app.model.PaymentChannel
 import com.autoledger.app.model.RecurrenceFrequency
 import com.autoledger.app.model.RecurringTemplate
@@ -19,6 +23,7 @@ import com.autoledger.app.model.ReimbursementStatus
 import com.autoledger.app.model.RuleMatchType
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.model.TransactionType
+import com.autoledger.app.model.WishItem
 
 /**
  * Room persistence layer (YiBi / 一笔).
@@ -280,6 +285,99 @@ data class CategoryBudgetEntity(
     val monthlyLimitCents: Long
 )
 
+/**
+ * 归物本 · 一件「已经买下的东西」。
+ *
+ * 金额全部是 `Long` 分，日期全部是 **epoch day**（`LocalDate.toEpochDay()`）而不是毫秒：
+ * 「第几天」才是摊销 / 保修 / 保质期唯一关心的粒度，存天可以彻底躲开时区与夏令时的漂移。
+ *
+ * `retireEpochDay` 只在 [status] 是退役或出手时才有意义，但它单独存一列而不是复用
+ * `lastUsedEpochDay`：一件东西可以「最后一次用是三个月前」，却「上个月才退役」，两者混在一起
+ * 会让成本曲线在退役后继续往上爬。
+ *
+ * `tagsCsv` 沿用 `transactions.tagsCsv` 的编码（逗号分隔），[tags] 的语义在 `Entity` 边界之外。
+ * `linkedTransactionId` 只是「这笔钱是哪一条账单」的弱引用，没有外键约束：删除那条账单不应该
+ * 连带删掉一件实物。
+ */
+@Entity(tableName = "owned_items")
+data class OwnedItemEntity(
+    @PrimaryKey(autoGenerate = true)
+    @ColumnInfo(name = "id")
+    val id: Long = 0L,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "brand")
+    val brand: String = "",
+    @ColumnInfo(name = "category")
+    val category: ItemCategory = ItemCategory.DIGITAL,
+    @ColumnInfo(name = "status")
+    val status: ItemStatus = ItemStatus.IN_USE,
+    @ColumnInfo(name = "costMode")
+    val costMode: ItemCostMode = ItemCostMode.BY_DAY,
+    @ColumnInfo(name = "purchasePriceCents")
+    val purchasePriceCents: Long,
+    /** 配件、保护壳、上门安装、延长保修等「为了用它而额外花的钱」。 */
+    @ColumnInfo(name = "extraCostCents")
+    val extraCostCents: Long = 0L,
+    /** 已出二手的成交价；沿用中为 `0`，[ItemValuationCalculator] 用它抵减净成本。 */
+    @ColumnInfo(name = "resalePriceCents")
+    val resalePriceCents: Long = 0L,
+    @ColumnInfo(name = "purchaseEpochDay")
+    val purchaseEpochDay: Long,
+    @ColumnInfo(name = "retireEpochDay")
+    val retireEpochDay: Long? = null,
+    @ColumnInfo(name = "warrantyEndEpochDay")
+    val warrantyEndEpochDay: Long? = null,
+    @ColumnInfo(name = "expiryEpochDay")
+    val expiryEpochDay: Long? = null,
+    /** 「按次打卡」的累计次数；「按天摊销」时留 `0` 即可。 */
+    @ColumnInfo(name = "usageCount")
+    val usageCount: Int = 0,
+    @ColumnInfo(name = "lastUsedEpochDay")
+    val lastUsedEpochDay: Long? = null,
+    @ColumnInfo(name = "storageLocation")
+    val storageLocation: String = "",
+    /** `tags` 序列化为 `a,b,c`；见 [OwnedItem.tags]。 */
+    @ColumnInfo(name = "tagsCsv")
+    val tagsCsv: String = "",
+    @ColumnInfo(name = "photoPath")
+    val photoPath: String? = null,
+    @ColumnInfo(name = "linkedTransactionId")
+    val linkedTransactionId: Long? = null,
+    @ColumnInfo(name = "note")
+    val note: String = ""
+)
+
+/**
+ * 归物本 · 想买但还没买的东西（冷静期清单）。
+ *
+ * `coolingDays` 是「按下单那一刻之前要先冷静几天」，`createdEpochDay` 是冷静期起点：
+ * 两者都在这里，应用就不必自己记「这个念头是什么时候冒出来的」。
+ */
+@Entity(tableName = "wish_items")
+data class WishItemEntity(
+    @PrimaryKey(autoGenerate = true)
+    @ColumnInfo(name = "id")
+    val id: Long = 0L,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "category")
+    val category: ItemCategory = ItemCategory.DIGITAL,
+    @ColumnInfo(name = "estimatedPriceCents")
+    val estimatedPriceCents: Long,
+    /** 心动程度 1..5，越大越忍不住；界面按它排序，也按它算「冷静投入产出」。 */
+    @ColumnInfo(name = "desireLevel")
+    val desireLevel: Int = 3,
+    @ColumnInfo(name = "coolingDays")
+    val coolingDays: Int = 7,
+    @ColumnInfo(name = "createdEpochDay")
+    val createdEpochDay: Long,
+    @ColumnInfo(name = "purchased")
+    val purchased: Boolean = false,
+    @ColumnInfo(name = "note")
+    val note: String = ""
+)
+
 // ---------------------------------------------------------------------------------------------
 // Type converters
 // ---------------------------------------------------------------------------------------------
@@ -376,6 +474,52 @@ class Converters {
         RecurrenceFrequency.MONTHLY.name -> RecurrenceFrequency.MONTHLY
         RecurrenceFrequency.YEARLY.name -> RecurrenceFrequency.YEARLY
         else -> RecurrenceFrequency.MONTHLY
+    }
+
+    @TypeConverter
+    fun fromItemCategory(value: ItemCategory?): String? = value?.name
+
+    /**
+     * 未知分类落回 [ItemCategory.OTHER] 而不是 [ItemCategory.DIGITAL]：「其他物品」的默认寿命
+     * 与默认图标都是中性的，误判成「数码电子」会凭空给一件东西 3 年寿命和一行蓝色。
+     */
+    @TypeConverter
+    fun toItemCategory(value: String?): ItemCategory? = when (value) {
+        null -> null
+        ItemCategory.DIGITAL.name -> ItemCategory.DIGITAL
+        ItemCategory.APPLIANCE.name -> ItemCategory.APPLIANCE
+        ItemCategory.CLOTHING.name -> ItemCategory.CLOTHING
+        ItemCategory.BEAUTY.name -> ItemCategory.BEAUTY
+        ItemCategory.SPORTS.name -> ItemCategory.SPORTS
+        ItemCategory.BOOK_HOBBY.name -> ItemCategory.BOOK_HOBBY
+        ItemCategory.DAILY.name -> ItemCategory.DAILY
+        ItemCategory.OTHER.name -> ItemCategory.OTHER
+        else -> ItemCategory.OTHER
+    }
+
+    @TypeConverter
+    fun fromItemStatus(value: ItemStatus?): String? = value?.name
+
+    /** 未知状态落回 [ItemStatus.IN_USE]：宁可把它继续算进摊销，也不要悄悄当成「已退役」冻结曲线。 */
+    @TypeConverter
+    fun toItemStatus(value: String?): ItemStatus? = when (value) {
+        null -> null
+        ItemStatus.IN_USE.name -> ItemStatus.IN_USE
+        ItemStatus.IDLE.name -> ItemStatus.IDLE
+        ItemStatus.RETIRED.name -> ItemStatus.RETIRED
+        ItemStatus.SOLD.name -> ItemStatus.SOLD
+        else -> ItemStatus.IN_USE
+    }
+
+    @TypeConverter
+    fun fromItemCostMode(value: ItemCostMode?): String? = value?.name
+
+    @TypeConverter
+    fun toItemCostMode(value: String?): ItemCostMode? = when (value) {
+        null -> null
+        ItemCostMode.BY_DAY.name -> ItemCostMode.BY_DAY
+        ItemCostMode.BY_USE.name -> ItemCostMode.BY_USE
+        else -> ItemCostMode.BY_DAY
     }
 }
 
@@ -575,6 +719,80 @@ fun CategoryBudget.toEntity(): CategoryBudgetEntity = CategoryBudgetEntity(
     categoryId = categoryId,
     ledgerId = ledgerId,
     monthlyLimitCents = monthlyLimitCents
+)
+
+/** Entity -> domain. `tagsCsv` 拆回 [OwnedItem.tags]，空列得到空列表而不是 `[""]`。 */
+fun OwnedItemEntity.toDomain(): OwnedItem = OwnedItem(
+    id = id,
+    name = name,
+    brand = brand,
+    category = category,
+    status = status,
+    costMode = costMode,
+    purchasePriceCents = purchasePriceCents,
+    extraCostCents = extraCostCents,
+    resalePriceCents = resalePriceCents,
+    purchaseEpochDay = purchaseEpochDay,
+    retireEpochDay = retireEpochDay,
+    warrantyEndEpochDay = warrantyEndEpochDay,
+    expiryEpochDay = expiryEpochDay,
+    usageCount = usageCount,
+    lastUsedEpochDay = lastUsedEpochDay,
+    storageLocation = storageLocation,
+    tags = tagsCsv.toTagList(),
+    photoPath = photoPath,
+    linkedTransactionId = linkedTransactionId,
+    note = note
+)
+
+/** Domain -> entity. [OwnedItem.id] 为 `0` 时由 Room 生成主键。 */
+fun OwnedItem.toEntity(): OwnedItemEntity = OwnedItemEntity(
+    id = id,
+    name = name,
+    brand = brand,
+    category = category,
+    status = status,
+    costMode = costMode,
+    purchasePriceCents = purchasePriceCents,
+    extraCostCents = extraCostCents,
+    resalePriceCents = resalePriceCents,
+    purchaseEpochDay = purchaseEpochDay,
+    retireEpochDay = retireEpochDay,
+    warrantyEndEpochDay = warrantyEndEpochDay,
+    expiryEpochDay = expiryEpochDay,
+    usageCount = usageCount,
+    lastUsedEpochDay = lastUsedEpochDay,
+    storageLocation = storageLocation,
+    tagsCsv = tags.toTagsCsv(),
+    photoPath = photoPath,
+    linkedTransactionId = linkedTransactionId,
+    note = note
+)
+
+/** Entity -> domain. */
+fun WishItemEntity.toDomain(): WishItem = WishItem(
+    id = id,
+    name = name,
+    category = category,
+    estimatedPriceCents = estimatedPriceCents,
+    desireLevel = desireLevel,
+    coolingDays = coolingDays,
+    createdEpochDay = createdEpochDay,
+    purchased = purchased,
+    note = note
+)
+
+/** Domain -> entity. [WishItem.id] 为 `0` 时由 Room 生成主键。 */
+fun WishItem.toEntity(): WishItemEntity = WishItemEntity(
+    id = id,
+    name = name,
+    category = category,
+    estimatedPriceCents = estimatedPriceCents,
+    desireLevel = desireLevel,
+    coolingDays = coolingDays,
+    createdEpochDay = createdEpochDay,
+    purchased = purchased,
+    note = note
 )
 
 // ---------------------------------------------------------------------------------------------

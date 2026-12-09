@@ -7,9 +7,11 @@ import com.autoledger.app.model.CategoryBudget
 import com.autoledger.app.model.ClassificationRule
 import com.autoledger.app.model.LedgerBook
 import com.autoledger.app.model.LedgerRepositoryContract
+import com.autoledger.app.model.OwnedItem
 import com.autoledger.app.model.RecurringTemplate
 import com.autoledger.app.model.ReimbursementStatus
 import com.autoledger.app.model.Transaction
+import com.autoledger.app.model.WishItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -32,7 +34,9 @@ class FakeLedgerRepository(
     templates: List<RecurringTemplate> = emptyList(),
     ledgers: List<LedgerBook> = emptyList(),
     accounts: List<Account> = emptyList(),
-    budgets: List<CategoryBudget> = emptyList()
+    budgets: List<CategoryBudget> = emptyList(),
+    ownedItems: List<OwnedItem> = emptyList(),
+    wishItems: List<WishItem> = emptyList()
 ) : LedgerRepositoryContract {
 
     private val categoryStore: MutableList<Category> = categories.toMutableList()
@@ -42,6 +46,8 @@ class FakeLedgerRepository(
     private val ledgerStore: MutableList<LedgerBook> = ledgers.toMutableList()
     private val accountStore: MutableList<Account> = accounts.toMutableList()
     private val budgetStore: MutableList<CategoryBudget> = budgets.toMutableList()
+    private val ownedItemStore: MutableList<OwnedItem> = ownedItems.toMutableList()
+    private val wishItemStore: MutableList<WishItem> = wishItems.toMutableList()
 
     private var settings: AppSettings = AppSettings()
     private var nextTransactionId: Long = FIRST_GENERATED_ID
@@ -73,7 +79,11 @@ class FakeLedgerRepository(
     override fun observeRecurringTemplates(): Flow<List<RecurringTemplate>> =
         flowOf(templateStore.toList())
 
-    override fun observeCategoryBudgets(): Flow<List<CategoryBudget>> = flowOf(budgetStore.toList())
+    override suspend fun observeCategoryBudgets(): Flow<List<CategoryBudget>> = flowOf(budgetStore.toList())
+
+    override fun observeOwnedItems(): Flow<List<OwnedItem>> = flowOf(ownedItemStore.toList())
+
+    override fun observeWishItems(): Flow<List<WishItem>> = flowOf(wishItemStore.toList())
 
     // ------------------------------------------------------------------ 账单
 
@@ -229,6 +239,59 @@ class FakeLedgerRepository(
                 reimbursementStatus = ReimbursementStatus.REIMBURSED
             )
         }
+    }
+
+    // ------------------------------------------------------------------ 归物本
+
+    override suspend fun getAllOwnedItems(): List<OwnedItem> = ownedItemStore.toList()
+
+    override suspend fun insertOwnedItem(item: OwnedItem): Long {
+        val id = if (item.id != 0L) item.id else nextForeignId++
+        ownedItemStore.add(item.copy(id = id))
+        return id
+    }
+
+    override suspend fun updateOwnedItem(item: OwnedItem) {
+        val index = ownedItemStore.indexOfFirst { it.id == item.id }
+        if (index >= 0) ownedItemStore[index] = item else ownedItemStore.add(item)
+    }
+
+    override suspend fun deleteOwnedItem(id: Long) {
+        ownedItemStore.removeAll { it.id == id }
+    }
+
+    /**
+     * 打卡一次：次数 +1 并记下最近使用日。
+     *
+     * 与 [com.autoledger.app.data.OwnedItemDao.incrementUsage] 的 SQL 语义保持一致（在原值上加一，
+     * 而不是写死 `1`），否则「连点两下应该记两次」这类断言在假对象上永远测不出来。
+     */
+    override suspend fun incrementItemUsage(id: Long, usedEpochDay: Long) {
+        val index = ownedItemStore.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            val item = ownedItemStore[index]
+            ownedItemStore[index] = item.copy(
+                usageCount = item.usageCount + 1,
+                lastUsedEpochDay = usedEpochDay
+            )
+        }
+    }
+
+    override suspend fun getAllWishItems(): List<WishItem> = wishItemStore.toList()
+
+    override suspend fun insertWishItem(item: WishItem): Long {
+        val id = if (item.id != 0L) item.id else nextForeignId++
+        wishItemStore.add(item.copy(id = id))
+        return id
+    }
+
+    override suspend fun updateWishItem(item: WishItem) {
+        val index = wishItemStore.indexOfFirst { it.id == item.id }
+        if (index >= 0) wishItemStore[index] = item else wishItemStore.add(item)
+    }
+
+    override suspend fun deleteWishItem(id: Long) {
+        wishItemStore.removeAll { it.id == id }
     }
 
     private companion object {

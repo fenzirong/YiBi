@@ -376,7 +376,33 @@ private fun AutoLedgerRoot(
                         onUpdateAccountBalance = viewModel::updateAccountBalance,
                         onDeleteAccount = viewModel::deleteAccount,
                         onTransfer = viewModel::recordTransfer,
-                        onMarkReimbursed = viewModel::markReimbursed
+                        onMarkReimbursed = viewModel::markReimbursed,
+                        // 归物本 (v1.5.0)：物品台账 / 打卡 / 退役回血 / 心愿单 / 拔草转入 / 照片落盘。
+                        onSaveOwnedItem = { item, syncExpense ->
+                            viewModel.saveOwnedItem(item, syncExpense)
+                        },
+                        onDeleteOwnedItem = { id -> viewModel.deleteOwnedItem(id) },
+                        onCheckInOwnedItem = { id -> viewModel.checkInOwnedItem(id) },
+                        onRetireOrSellOwnedItem = { item, newStatus, resale, retireDay, recordIncome ->
+                            viewModel.retireOrSellOwnedItem(
+                                item,
+                                newStatus,
+                                resale,
+                                retireDay,
+                                recordIncome
+                            )
+                        },
+                        onSaveWishItem = { wish -> viewModel.saveWishItem(wish) },
+                        onDeleteWishItem = { id -> viewModel.deleteWishItem(id) },
+                        onConvertWishToOwnedItem = { wish, priceCents, location, syncExpense ->
+                            viewModel.convertWishToOwnedItem(
+                                wish,
+                                priceCents,
+                                location,
+                                syncExpense
+                            )
+                        },
+                        onCopyItemPhoto = { uri -> viewModel.copyItemPhotoToLocal(context, uri) }
                     )
 
                     MainTab.STATS -> StatsScreen(

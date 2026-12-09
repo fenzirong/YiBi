@@ -1,6 +1,8 @@
 package com.autoledger.app.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -17,7 +19,11 @@ import com.autoledger.app.model.Category
 import com.autoledger.app.model.CategoryBudget
 import com.autoledger.app.model.ClassificationRule
 import com.autoledger.app.model.DaySummary
+import com.autoledger.app.model.ItemCategory
+import com.autoledger.app.model.ItemPortfolioSummary
+import com.autoledger.app.model.ItemStatus
 import com.autoledger.app.model.LedgerBook
+import com.autoledger.app.model.OwnedItem
 import com.autoledger.app.model.ParseSimulationResult
 import com.autoledger.app.model.ParsedBill
 import com.autoledger.app.model.PaymentChannel
@@ -31,6 +37,7 @@ import com.autoledger.app.model.StatsSummary
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.model.TransactionFilter
 import com.autoledger.app.model.TransactionType
+import com.autoledger.app.model.WishItem
 import com.autoledger.app.parser.NaturalLanguageBillParser
 import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.components.formatCentsGrouped
@@ -40,8 +47,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.Calendar
 
 /**
@@ -117,7 +127,24 @@ data class MainUiState(
      * 已经不在了，支付通知一条都收不到。UI 靠这个布尔值区分「在线守护中」和
      * 「已授权但被系统断开」，后者要给出「一键重连」。
      */
-    val isNotificationListenerConnected: Boolean = false
+    val isNotificationListenerConnected: Boolean = false,
+    // ---- v1.5.0：归物本（拥有的物品 / 心愿单 / 组合概览） --------------------
+    /**
+     * 归物本里已经录入的物品（含已退役、已出二手的，由 [ItemStatus] 区分状态）。
+     *
+     * 与 [transactions] 不同，这里不做账本过滤：物品是全应用共享的一份清单，
+     * 无论用户当前切到哪个账本，看「我有哪些东西值多少钱」都该是同一个答案。
+     */
+    val ownedItems: List<OwnedItem> = emptyList(),
+    /** 心愿单条目：[WishItem.purchased] 为 true 的表示已经买到手（已转化过一次）。 */
+    val wishItems: List<WishItem> = emptyList(),
+    /**
+     * 归物本组合汇总：件数、总购入 / 总估值 / 净成本、合计日均成本、临期提醒与分类占比。
+     *
+     * 由 [MainViewModel] 在合成状态时用 `itemValuationCalculator.summarizePortfolio(ownedItems)`
+     * 现算，[ownedItems] 一变它立刻跟着变，UI 不需要自己再算一遍。
+     */
+    val itemPortfolio: ItemPortfolioSummary = ItemPortfolioSummary()
 ) {
     val monthBalanceCents: Long get() = monthIncomeCents - monthExpenseCents
 
@@ -241,6 +268,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val receiptOcrRecognizer = container.receiptOcrRecognizer
     private val receiptTextParser = container.receiptTextParser
     private val dedupEngine = container.dedupEngine
+    // 归物本估值：纯计算对象，只在这里被调用（evaluateItem / summarizePortfolio）。
+    private val itemValuationCalculator = container.itemValuationCalculator
 
     /** Search text / book / channel / type / account / reimbursement / tag, in one object. */
     private val transactionFilter = MutableStateFlow(TransactionFilter())
@@ -275,7 +304,22 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val budgets: List<CategoryBudget>
     )
 
-    private data class CoreSnapshot(val ledger: LedgerSnapshot, val assets: AssetSnapshot)
+    /**
+     * 归物本的两条流（物品 / 心愿单）。
+     *
+     * 折成一组再并进 [CoreSnapshot]：顶层 `combine` 已经是 5 个输入（Kotlin 标准重载上限），
+     * 再单开一条就编译不过 —— 和 v1.4.4 的 [TransientUi]、v1.4.0 的 [QuickCaptureUi] 是同一套办法。
+     */
+    private data class ItemSnapshot(
+        val ownedItems: List<OwnedItem>,
+        val wishItems: List<WishItem>
+    )
+
+    private data class CoreSnapshot(
+        val ledger: LedgerSnapshot,
+        val assets: AssetSnapshot,
+        val items: ItemSnapshot
+    )
 
     private data class FilterSnapshot(
         val statsPeriod: StatsPeriod,
@@ -329,8 +373,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         AssetSnapshot(accounts, ledgers, templates, budgets)
     }
 
-    private val coreFlow = combine(ledgerFlow, assetFlow) { ledger, assets ->
-        CoreSnapshot(ledger, assets)
+    private val itemFlow = combine(
+        repository.observeOwnedItems(),
+        repository.observeWishItems()
+    ) { ownedItems, wishItems ->
+        ItemSnapshot(ownedItems, wishItems)
+    }
+
+    private val coreFlow = combine(ledgerFlow, assetFlow, itemFlow) { ledger, assets, items ->
+        CoreSnapshot(ledger, assets, items)
     }
 
     private val filterFlow = combine(statsPeriod, statsType, transactionFilter) { period, type, filter ->
@@ -419,7 +470,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             isOcrProcessing = quick.ocrProcessing,
             quickTextPreview = quick.preview,
             pendingBatchDrafts = quick.batchDrafts,
-            isNotificationListenerConnected = transient.notificationListenerConnected
+            isNotificationListenerConnected = transient.notificationListenerConnected,
+            // 归物本：两条流直接透传，组合汇总在合成时现算。
+            // 估值里任何一条脏数据（未来的购入日期等）都不该把整条 uiState 流打挂，
+            // 所以这里兜底成空汇总 —— 最坏情况是概览卡片显示 0，而不是整页白屏。
+            ownedItems = core.items.ownedItems,
+            wishItems = core.items.wishItems,
+            itemPortfolio = runCatching {
+                itemValuationCalculator.summarizePortfolio(core.items.ownedItems)
+            }.getOrElse { ItemPortfolioSummary() }
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1471,6 +1530,308 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         snackbar.value = null
     }
 
+    // ---- v1.5.0：归物本（物品 / 心愿单 / 回血） ------------------------------
+
+    /**
+     * 新增或更新一件物品。
+     *
+     * `id == 0L` 走插入，否则走更新。[syncExpenseTransaction] 只在「新增 + 购入价大于 0」时才真的
+     * 记账：编辑一件已经同步过的物品再保存，不应该在账本里多出一条重复支出。补记的那笔消费
+     * （`EXPENSE` / `MANUAL` / 备注「归物本同步记账」）落库后，id 会回填到
+     * [OwnedItem.linkedTransactionId]，于是「归物本」和「账单」说的是同一笔钱。
+     *
+     * 时间取 [OwnedItem.purchaseEpochDay] 当天**中午**：刚过零点录入的物品不会掉到前一天。
+     */
+    fun saveOwnedItem(item: OwnedItem, syncExpenseTransaction: Boolean = false) {
+        val cleanName = item.name.trim()
+        if (cleanName.isEmpty()) {
+            snackbar.value = "请输入物品名称"
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = uiState.value
+            val normalized = item.copy(
+                name = cleanName,
+                brand = item.brand.trim(),
+                storageLocation = item.storageLocation.trim(),
+                note = item.note.trim(),
+                purchasePriceCents = item.purchasePriceCents.coerceAtLeast(0L),
+                extraCostCents = item.extraCostCents.coerceAtLeast(0L),
+                resalePriceCents = item.resalePriceCents.coerceAtLeast(0L),
+                tags = item.tags
+                    .map { it.trim().removePrefix("#") }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+            )
+            val isNew = normalized.id == 0L
+            val itemId: Long = if (isNew) {
+                repository.insertOwnedItem(normalized)
+            } else {
+                repository.updateOwnedItem(normalized)
+                normalized.id
+            }
+
+            val shouldSyncExpense = isNew &&
+                syncExpenseTransaction &&
+                normalized.purchasePriceCents > 0L &&
+                itemId > 0L
+            if (shouldSyncExpense) {
+                val categoryId = matchingExpenseCategoryId(normalized, snapshot)
+                val category = snapshot.categoryById(categoryId)
+                val transactionId = repository.insertTransaction(
+                    Transaction(
+                        id = 0L,
+                        amountCents = normalized.purchasePriceCents,
+                        type = TransactionType.EXPENSE,
+                        categoryId = categoryId,
+                        categoryName = category?.name ?: "其他支出",
+                        categoryColorHex = category?.colorHex ?: DEFAULT_CATEGORY_COLOR,
+                        categoryIcon = category?.iconName ?: DEFAULT_CATEGORY_ICON,
+                        merchant = normalized.name,
+                        channel = PaymentChannel.MANUAL,
+                        source = CaptureSource.MANUAL,
+                        accountName = PaymentChannel.MANUAL.displayName,
+                        cardLast4 = null,
+                        rawText = "",
+                        note = ITEM_SYNC_EXPENSE_NOTE,
+                        timestamp = epochDayToNoonMillis(normalized.purchaseEpochDay),
+                        isConfirmed = true,
+                        fingerprint = "",
+                        ledgerId = snapshot.activeLedgerId,
+                        accountId = null,
+                        toAccountId = null,
+                        tags = emptyList(),
+                        reimbursementStatus = ReimbursementStatus.NONE
+                    )
+                )
+                if (transactionId > 0L) {
+                    repository.updateOwnedItem(
+                        normalized.copy(id = itemId, linkedTransactionId = transactionId)
+                    )
+                }
+            }
+
+            snackbar.value = when {
+                !isNew -> "已更新「${normalized.name}」"
+                shouldSyncExpense ->
+                    "已归档「${normalized.name}」，并同步记一笔支出 " +
+                        "¥${formatCents(normalized.purchasePriceCents)}"
+                else -> "已归档「${normalized.name}」到归物本"
+            }
+        }
+    }
+
+    /**
+     * 从归物本移除一件物品。
+     *
+     * 刻意**不**连带删除 [OwnedItem.linkedTransactionId] 指向的那笔支出：删物品只是「不再统计它的
+     * 日均成本」，那笔钱确实花过，账本该留着。要删账请去账单页操作。
+     */
+    fun deleteOwnedItem(id: Long) {
+        viewModelScope.launch {
+            val name = uiState.value.ownedItems.firstOrNull { it.id == id }?.name
+            repository.deleteOwnedItem(id)
+            snackbar.value = if (name != null) "已从归物本移除「$name」" else "已从归物本移除该物品"
+        }
+    }
+
+    /** 按次打卡：用一次就把 `usageCount` +1、把今天记成最近使用日，次均成本随之摊薄。 */
+    fun checkInOwnedItem(id: Long) {
+        viewModelScope.launch {
+            repository.incrementItemUsage(id, LocalDate.now().toEpochDay())
+            snackbar.value = "已打卡使用 +1，次均成本已更新"
+        }
+    }
+
+    /**
+     * 退役或出二手。
+     *
+     * 无论哪种结局都写三件事：[ItemStatus]、[OwnedItem.resalePriceCents]、[OwnedItem.retireEpochDay]；
+     * 只有 [recordResaleIncome] 为真且真的卖了钱，才额外记一条 `INCOME` 把回血落到账上。
+     * 回血商户名带「（二手回血）」后缀，用户在账单页一眼能看出这不是工资类收入。
+     */
+    fun retireOrSellOwnedItem(
+        item: OwnedItem,
+        newStatus: ItemStatus,
+        resalePriceCents: Long,
+        retireEpochDay: Long,
+        recordResaleIncome: Boolean
+    ) {
+        if (item.id == 0L) {
+            snackbar.value = "先保存这件物品，再登记退役或出二手"
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = uiState.value
+            val safeResale = resalePriceCents.coerceAtLeast(0L)
+            repository.updateOwnedItem(
+                item.copy(
+                    status = newStatus,
+                    resalePriceCents = safeResale,
+                    retireEpochDay = retireEpochDay
+                )
+            )
+            val shouldRecordIncome = recordResaleIncome && safeResale > 0L
+            if (shouldRecordIncome) {
+                val incomeCategory = snapshot.incomeCategories.firstOrNull {
+                    it.name.contains("退款") || it.name.contains("二手")
+                } ?: snapshot.incomeCategories.firstOrNull()
+                repository.insertTransaction(
+                    Transaction(
+                        id = 0L,
+                        amountCents = safeResale,
+                        type = TransactionType.INCOME,
+                        categoryId = incomeCategory?.id ?: 0L,
+                        categoryName = incomeCategory?.name ?: "其他收入",
+                        categoryColorHex = incomeCategory?.colorHex ?: DEFAULT_CATEGORY_COLOR,
+                        categoryIcon = incomeCategory?.iconName ?: DEFAULT_CATEGORY_ICON,
+                        merchant = "${item.name}（二手回血）",
+                        channel = PaymentChannel.MANUAL,
+                        source = CaptureSource.MANUAL,
+                        accountName = PaymentChannel.MANUAL.displayName,
+                        cardLast4 = null,
+                        rawText = "",
+                        note = ITEM_RESALE_NOTE,
+                        timestamp = epochDayToNoonMillis(retireEpochDay),
+                        isConfirmed = true,
+                        fingerprint = "",
+                        ledgerId = snapshot.activeLedgerId,
+                        accountId = null,
+                        toAccountId = null,
+                        tags = emptyList(),
+                        reimbursementStatus = ReimbursementStatus.NONE
+                    )
+                )
+            }
+            snackbar.value = when {
+                shouldRecordIncome ->
+                    "「${item.name}」${newStatus.displayName}，回血 " +
+                        "¥${formatCents(safeResale)} 已入账"
+                newStatus == ItemStatus.SOLD -> "「${item.name}」已标记为出二手"
+                newStatus == ItemStatus.RETIRED -> "「${item.name}」已退役，本金定格"
+                else -> "「${item.name}」状态已更新为${newStatus.displayName}"
+            }
+        }
+    }
+
+    /** 新增或更新心愿单条目（`id == 0L` 插入，否则更新）。 */
+    fun saveWishItem(wish: WishItem) {
+        val cleanName = wish.name.trim()
+        if (cleanName.isEmpty()) {
+            snackbar.value = "请输入心愿物品名称"
+            return
+        }
+        viewModelScope.launch {
+            val normalized = wish.copy(
+                name = cleanName,
+                note = wish.note.trim(),
+                estimatedPriceCents = wish.estimatedPriceCents.coerceAtLeast(0L),
+                desireLevel = wish.desireLevel.coerceIn(MIN_DESIRE_LEVEL, MAX_DESIRE_LEVEL),
+                coolingDays = wish.coolingDays.coerceAtLeast(0)
+            )
+            if (normalized.id == 0L) {
+                repository.insertWishItem(normalized)
+                snackbar.value = "已加入心愿单：「${normalized.name}」"
+            } else {
+                repository.updateWishItem(normalized)
+                snackbar.value = "已更新心愿：「${normalized.name}」"
+            }
+        }
+    }
+
+    fun deleteWishItem(id: Long) {
+        viewModelScope.launch {
+            val name = uiState.value.wishItems.firstOrNull { it.id == id }?.name
+            repository.deleteWishItem(id)
+            snackbar.value = if (name != null) "已从心愿单移除「$name」" else "已从心愿单移除"
+        }
+    }
+
+    /**
+     * 心愿成真：先在心愿单里打上已购标记，再按**实际成交价**生成一件真实物品。
+     *
+     * 价格由调用方传 [actualPriceCents] 而不是复用估价，是因为心愿单记的是「我以为要多少钱」，
+     * 归物本必须记「我真的花了多少钱」—— 后者才是日均成本的分母。想顺手记账就把
+     * [syncExpenseTransaction] 置真，[saveOwnedItem] 会负责补那一笔支出。
+     */
+    fun convertWishToOwnedItem(
+        wish: WishItem,
+        actualPriceCents: Long,
+        storageLocation: String,
+        syncExpenseTransaction: Boolean
+    ) {
+        viewModelScope.launch {
+            if (wish.id > 0L) {
+                repository.updateWishItem(wish.copy(purchased = true))
+            }
+            saveOwnedItem(
+                OwnedItem(
+                    name = wish.name,
+                    category = wish.category,
+                    purchasePriceCents = actualPriceCents.coerceAtLeast(0L),
+                    purchaseEpochDay = LocalDate.now().toEpochDay(),
+                    storageLocation = storageLocation.trim(),
+                    note = wish.note
+                ),
+                syncExpenseTransaction = syncExpenseTransaction
+            )
+        }
+    }
+
+    /**
+     * 把用户挑的图片复制到应用私有目录，返回落盘后的绝对路径（失败返回 `null`）。
+     *
+     * 不存原图：相册照片动辄 4000px 宽，原样塞进 `filesDir` 会白吃几十 MB。这里先用
+     * [BitmapFactory.Options.inJustDecodeBounds] 只读尺寸，再按 2 的幂次降采样解码，最后把最长边
+     * 压到 [ITEM_PHOTO_MAX_DIMENSION]（1024px）并以 JPEG 85 落盘 —— 一件物品一两百 KB，
+     * 列表和详情页都看得清，备份也不会被图片撑爆。
+     *
+     * 全程 `runCatching` 兜底：`Uri` 读权限被回收、文件损坏、磁盘写满都只返回 `null`，
+     * 调用方照旧走「不带头图」的流程，不会因为一张图把归物本弄崩。
+     *
+     * 这是同步函数（签名由调用方约定）：负责发起选择的 UI 应该在 IO 线程上调它，
+     * 或者把它包进 `withContext(Dispatchers.IO)`，别在主线程解码大图。
+     */
+    fun copyItemPhotoToLocal(context: Context, uri: Uri): String? = runCatching {
+        val directory = File(context.filesDir, ITEM_PHOTO_DIR_NAME)
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IllegalStateException("cannot create ${directory.absolutePath}")
+        }
+        val destination = File(directory, "item_${System.currentTimeMillis()}.jpg")
+
+        // 第一遍只读尺寸，不分配像素内存。
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri).use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = context.contentResolver.openInputStream(uri).use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOptions)
+        } ?: throw IllegalStateException("decode failed for $uri")
+
+        var wrote = false
+        try {
+            val scaled = scaleDown(decoded)
+            FileOutputStream(destination).use { output ->
+                if (!scaled.compress(Bitmap.CompressFormat.JPEG, ITEM_PHOTO_QUALITY, output)) {
+                    throw IllegalStateException("compress failed for ${destination.absolutePath}")
+                }
+                output.flush()
+            }
+            if (scaled !== decoded) scaled.recycle()
+            wrote = true
+            destination.absolutePath
+        } finally {
+            decoded.recycle()
+            // 中途失败（磁盘满 / 压缩异常）别留下半张打不开的图。
+            if (!wrote) destination.delete()
+        }
+    }.getOrNull()
+
     // ---- helpers -----------------------------------------------------------
 
     private data class MonthTotals(val expenseCents: Long, val incomeCents: Long, val count: Int)
@@ -1593,6 +1954,64 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         AccountType.OTHER -> 0xFF607D8B
     }
 
+    // ---- 归物本 helpers ----------------------------------------------------
+
+    /**
+     * 物品分类 -> 一条支出分类 id，让「同步记账」尽量落在语义最近的分类上。
+     *
+     * 顺序：分类名直接包含物品分类名（「数码电子」对「数码」这类自定义分类）> 关键词表 >
+     * 第一条支出分类。分类表为空时返回 `0L`，账单仍会落库，只是显示「未分类」。
+     */
+    private fun matchingExpenseCategoryId(item: OwnedItem, snapshot: MainUiState): Long {
+        val expenseCategories = snapshot.expenseCategories
+        if (expenseCategories.isEmpty()) return 0L
+        expenseCategories.firstOrNull {
+            it.name.contains(item.category.displayName, ignoreCase = true)
+        }?.let { return it.id }
+        ITEM_CATEGORY_EXPENSE_KEYWORDS[item.category].orEmpty().forEach { keyword ->
+            expenseCategories.firstOrNull { it.name.contains(keyword, ignoreCase = true) }
+                ?.let { return it.id }
+        }
+        return expenseCategories.first().id
+    }
+
+    /**
+     * epochDay（本地日历日）-> 当天**中午**的毫秒时间戳。
+     *
+     * 用中午而不是零点：凌晨记账时零点很容易因为时区/夏令时换算掉到「前一天」，
+     * 让月度统计把一笔支出算错月份。
+     */
+    private fun epochDayToNoonMillis(epochDay: Long): Long =
+        LocalDate.ofEpochDay(epochDay)
+            .atTime(12, 0)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+
+    /**
+     * 计算 [BitmapFactory.Options.inSampleSize]：只按 2 的幂次缩小，解码出的位图最长边不超过
+     * [ITEM_PHOTO_MAX_DIMENSION]，避免 4000px 原图一次性吃掉几十 MB 堆内存。
+     */
+    private fun sampleSizeFor(width: Int, height: Int): Int {
+        var sample = 1
+        var longest = maxOf(width, height)
+        while (longest > ITEM_PHOTO_MAX_DIMENSION && longest / 2 > 0) {
+            longest /= 2
+            sample *= 2
+        }
+        return sample
+    }
+
+    /** 降采样后最长边可能仍略超限（尺寸不是 2 的幂），再等比缩到 [ITEM_PHOTO_MAX_DIMENSION]。 */
+    private fun scaleDown(bitmap: Bitmap): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest <= 0 || longest <= ITEM_PHOTO_MAX_DIMENSION) return bitmap
+        val ratio = ITEM_PHOTO_MAX_DIMENSION.toFloat() / longest.toFloat()
+        val width = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, width, height, true)
+    }
+
     companion object {
 
         /** Mirrors `DefaultAccountsAndLedgers.DEFAULT_LEDGER_ID`. */
@@ -1615,6 +2034,38 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
          * 「同一商户同价的两笔真实消费」误合并。
          */
         private const val BATCH_DEDUP_WINDOW_SECONDS = 180
+
+        // ---- 归物本 ---------------------------------------------------------
+
+        /** 物品照片目录名；相对 `context.filesDir`，不进公共相册，也不需要存储权限。 */
+        private const val ITEM_PHOTO_DIR_NAME = "item_photos"
+
+        /** 照片最长边上限（px）：够列表和详情页看清，又不会让私有目录膨胀。 */
+        private const val ITEM_PHOTO_MAX_DIMENSION = 1024
+
+        /** JPEG 压缩质量；85 是肉眼无损与文件大小的平衡点。 */
+        private const val ITEM_PHOTO_QUALITY = 85
+
+        /** 归物本同步记账写进账单备注的固定文案，用户在账单页搜这四个字就能找到全部。 */
+        private const val ITEM_SYNC_EXPENSE_NOTE = "归物本同步记账"
+
+        private const val ITEM_RESALE_NOTE = "归物本二手回血"
+
+        private const val MIN_DESIRE_LEVEL = 1
+
+        private const val MAX_DESIRE_LEVEL = 5
+
+        /** 物品分类 -> 同步记账时优先匹配的支出分类关键词（按顺序尝试，命中即用）。 */
+        private val ITEM_CATEGORY_EXPENSE_KEYWORDS: Map<ItemCategory, List<String>> = mapOf(
+            ItemCategory.DIGITAL to listOf("数码", "购物", "其他"),
+            ItemCategory.APPLIANCE to listOf("居住", "购物", "其他"),
+            ItemCategory.CLOTHING to listOf("服饰", "购物", "其他"),
+            ItemCategory.BEAUTY to listOf("美妆", "购物", "医疗", "其他"),
+            ItemCategory.SPORTS to listOf("运动", "娱乐", "购物", "其他"),
+            ItemCategory.BOOK_HOBBY to listOf("学习", "娱乐", "购物", "其他"),
+            ItemCategory.DAILY to listOf("日用", "购物", "其他"),
+            ItemCategory.OTHER to listOf("其他", "购物")
+        )
 
         /** Palette handed out to newly created books, in order. */
         private val LEDGER_COLORS: List<Long> = listOf(

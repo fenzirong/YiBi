@@ -9,6 +9,7 @@ import com.autoledger.app.classifier.CategoryClassifier
 import com.autoledger.app.data.AutoLedgerDatabase
 import com.autoledger.app.data.LedgerRepository
 import com.autoledger.app.data.SettingsStore
+import com.autoledger.app.items.ItemValuationCalculator
 import com.autoledger.app.model.AutoRecordHandler
 import com.autoledger.app.ocr.ReceiptOcrRecognizer
 import com.autoledger.app.ocr.ReceiptTextParser
@@ -113,4 +114,14 @@ class AppContainer(context: Context) {
     val statisticsCalculator: StatisticsCalculator = StatisticsCalculator()
 
     val csvExporter: CsvExporter = CsvExporter()
+
+    // ---- 归物本 (owned items / wish list) ----------------------------------
+
+    /**
+     * 归物本估值引擎：日均成本、次均成本、折旧与残值、组合汇总。
+     *
+     * 纯计算、无状态、不碰数据库，和 [statisticsCalculator] 一样是「传进去一批行，返回一批数字」
+     * 的对象，所以直接放进 eager 图里，由 [com.autoledger.app.ui.MainViewModel] 在合成 UI 状态时调用。
+     */
+    val itemValuationCalculator: ItemValuationCalculator = ItemValuationCalculator()
 }

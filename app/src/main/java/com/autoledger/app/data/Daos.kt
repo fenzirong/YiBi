@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.Flow
  *  - accounts:     `sortOrder ASC`, then `id ASC`
  *  - ledgers:      `id ASC` (insertion order; the built-ins stay 1, 2)
  *  - templates:    `nextRunEpochDay ASC` (the soonest due first), then `id ASC`
+ *  - owned items:  status priority (`IN_USE` -> `IDLE` -> `RETIRED` -> `SOLD`), then `purchaseEpochDay DESC`
+ *  - wish items:   `purchased ASC`, then `desireLevel DESC`, then `createdEpochDay DESC`
  *
  * Seeding inserts use `OR IGNORE` (`OnConflictStrategy.IGNORE`) so re-running
  * [LedgerRepository.ensureSeeded] is idempotent; user-facing inserts use the plain strategy so a
@@ -309,5 +311,99 @@ interface CategoryBudgetDao {
 
     /** Delete one budget row; a missing id is a no-op. */
     @Query("DELETE FROM category_budgets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+// ---------------------------------------------------------------------------------------------
+// 归物本 · owned items
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * [OwnedItemDao] 的 `SELECT` 常量。
+ *
+ * `@Query` 只接受编译期常量，所以排序逻辑在这里写死一次，由两个读方法共用 —— 流式与一次性快照
+ * 的顺序一旦不一致，界面会在「滚动中刷新」的瞬间跳行。
+ */
+private const val OWNED_ITEM_SELECT: String =
+    "SELECT * FROM owned_items ORDER BY " +
+        "CASE status " +
+        "WHEN 'IN_USE' THEN 0 " +
+        "WHEN 'IDLE' THEN 1 " +
+        "WHEN 'RETIRED' THEN 2 " +
+        "WHEN 'SOLD' THEN 3 " +
+        "ELSE 4 END ASC, " +
+        "purchaseEpochDay DESC, id DESC"
+
+/**
+ * 「已经买下的东西」。
+ *
+ * 排序即契约：内置物品按 `status` 的**使用优先级**分组展示（服役中 -> 闲置 -> 已退役 -> 已出二手，
+ * 写死的 `CASE` 而不是字典序，否则 `IDLE` 会跑到 `IN_USE` 前面），组内按购买日倒序 —— 最近买的
+ * 先出现，正好是「我上个月到底花了多少钱」的阅读顺序。`id DESC` 打破同日并列，保证每次发射稳定。
+ */
+@Dao
+interface OwnedItemDao {
+
+    /** 全部物品，服役中优先、再按购买日倒序。任何写入 / 更新 / 删除都会重新发射。 */
+    @Query(OWNED_ITEM_SELECT)
+    fun observeAll(): Flow<List<OwnedItemEntity>>
+
+    /** 一次性快照，顺序同 [observeAll] —— 备份导出与组合汇总用稳定列表而不是流。 */
+    @Query(OWNED_ITEM_SELECT)
+    suspend fun getAll(): List<OwnedItemEntity>
+
+    /** 插入一件物品并返回自增主键。 */
+    @Insert
+    suspend fun insert(entity: OwnedItemEntity): Long
+
+    /** 就地替换 `id` 匹配的那一行（改名 / 换状态 / 补二手价）。 */
+    @Update
+    suspend fun update(entity: OwnedItemEntity)
+
+    /** 删除一件物品；id 不存在时是无操作。 */
+    @Query("DELETE FROM owned_items WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    /**
+     * 「用了一次」：次数 +1，并记下最近使用日。
+     *
+     * 写成单条 `UPDATE … usageCount = usageCount + 1` 而不是读改写，是因为「打卡」是最容易被连点的
+     * 操作：读改写会让两次快速点击互相覆盖，只剩一次。
+     */
+    @Query("UPDATE owned_items SET usageCount = usageCount + 1, lastUsedEpochDay = :usedEpochDay WHERE id = :id")
+    suspend fun incrementUsage(id: Long, usedEpochDay: Long)
+}
+
+// ---------------------------------------------------------------------------------------------
+// 归物本 · wish list
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * 「想买但还没买的东西」。
+ *
+ * 排序：未买优先（`purchased ASC`），再按心动程度降序，最后按念头出现日倒序。已买下的沉到列表底部
+ * 而不是消失 —— 用户需要看到「当初有多想要、最后买了没」这件事本身。
+ */
+@Dao
+interface WishItemDao {
+
+    /** 全部心愿，未买优先、心动程度降序。任何写入 / 更新 / 删除都会重新发射。 */
+    @Query("SELECT * FROM wish_items ORDER BY purchased ASC, desireLevel DESC, createdEpochDay DESC, id DESC")
+    fun observeAll(): Flow<List<WishItemEntity>>
+
+    /** 一次性快照，顺序同 [observeAll]。 */
+    @Query("SELECT * FROM wish_items ORDER BY purchased ASC, desireLevel DESC, createdEpochDay DESC, id DESC")
+    suspend fun getAll(): List<WishItemEntity>
+
+    /** 插入一条心愿并返回自增主键。 */
+    @Insert
+    suspend fun insert(entity: WishItemEntity): Long
+
+    /** 就地替换 `id` 匹配的那一行（改估价 / 改冷静期 / 标记已买）。 */
+    @Update
+    suspend fun update(entity: WishItemEntity)
+
+    /** 删除一条心愿；id 不存在时是无操作。 */
+    @Query("DELETE FROM wish_items WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
