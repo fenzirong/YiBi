@@ -40,6 +40,21 @@ enum class StatsPeriod(val displayName: String) {
     YEAR("本年")
 }
 
+enum class AppThemeStyle(val displayName: String, val subtitle: String) {
+    JADE("宣纸玉青", "温润黛青 · 东方经典"),
+    INK_GOLD("墨韵鎏金", "徽墨炭黑 · 琥珀鎏金"),
+    SAKURA("樱雾绯红", "淡雅樱白 · 温柔绯红"),
+    INDIGO("靛蓝青花", "青瓷沉静 · 商务蓝调"),
+    AMBER("琥珀暖橘", "暖杏米白 · 焦糖活力"),
+    LAVENDER("暮山紫韵", "淡雾紫烟 · 雅致清透")
+}
+
+enum class ThemeMode(val displayName: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色"),
+    DARK("深色")
+}
+
 enum class AccountType(val displayName: String, val isLiability: Boolean) {
     WECHAT("微信", false),
     ALIPAY("支付宝", false),
@@ -217,7 +232,9 @@ data class AppSettings(
     val monthlyBudgetCents: Long = 500000L,
     val activeLedgerId: Long = 1L,
     val floatingConfirmEnabled: Boolean = false,
-    val keepAliveForegroundEnabled: Boolean = false
+    val keepAliveForegroundEnabled: Boolean = false,
+    val themeStyle: AppThemeStyle = AppThemeStyle.JADE,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM
 )
 
 data class CategoryStat(

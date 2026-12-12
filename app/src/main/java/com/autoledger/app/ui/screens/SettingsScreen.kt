@@ -83,16 +83,20 @@ import com.autoledger.app.BuildConfig
 import com.autoledger.app.capture.PermissionHelper
 import com.autoledger.app.capture.SampleNotifications
 import com.autoledger.app.model.AppSettings
+import com.autoledger.app.model.AppThemeStyle
 import com.autoledger.app.model.CaptureSource
 import com.autoledger.app.model.ParseSimulationResult
 import com.autoledger.app.model.RawPaymentEvent
+import com.autoledger.app.model.ThemeMode
 import com.autoledger.app.ui.MainUiState
 import com.autoledger.app.ui.components.DetailRow
 import com.autoledger.app.ui.components.SelectableChip
 import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.theme.ExpenseRed
 import com.autoledger.app.ui.theme.IncomeGreen
+import com.autoledger.app.ui.theme.LocalYiBiPalette
 import com.autoledger.app.ui.theme.WarmAccent
+import com.autoledger.app.ui.theme.previewPaletteFor
 import java.nio.charset.Charset
 import kotlin.math.roundToLong
 
@@ -274,6 +278,19 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item { BrandHeader(transactionCount = state.allTransactions.size) }
+
+        item {
+            ThemePickerCard(
+                currentStyle = state.settings.themeStyle,
+                currentMode = state.settings.themeMode,
+                onStyleSelected = { style ->
+                    onSettingsChange { it.copy(themeStyle = style) }
+                },
+                onModeSelected = { mode ->
+                    onSettingsChange { it.copy(themeMode = mode) }
+                }
+            )
+        }
 
         item {
             ZeroPermissionCard(
@@ -510,12 +527,13 @@ fun SettingsScreen(
 
 @Composable
 private fun BrandHeader(transactionCount: Int) {
+    val heroPalette = LocalYiBiPalette.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(
-                Brush.linearGradient(listOf(Color(0xFF0F6B60), Color(0xFF0A4A42)))
+                Brush.linearGradient(listOf(heroPalette.heroStart, heroPalette.heroEnd))
             )
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
@@ -567,6 +585,120 @@ private fun BrandHeader(transactionCount: Int) {
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.72f)
                 )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 外观与主题选择器
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ThemePickerCard(
+    currentStyle: AppThemeStyle,
+    currentMode: ThemeMode,
+    onStyleSelected: (AppThemeStyle) -> Unit,
+    onModeSelected: (ThemeMode) -> Unit
+) {
+    SettingsCard(
+        title = "外观与主题",
+        subtitle = "6 套东方美学配色 · 支持浅色 / 深色 / 跟随系统"
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ThemeMode.entries.forEach { mode ->
+                SelectableChip(
+                    text = mode.displayName,
+                    selected = currentMode == mode,
+                    onClick = { onModeSelected(mode) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        val rows = remember { AppThemeStyle.entries.chunked(2) }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            rows.forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pair.forEach { style ->
+                        val selected = style == currentStyle
+                        val preview = previewPaletteFor(style)
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onStyleSelected(style) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    settingsHairline()
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(preview.previewPrimary, preview.previewAccent)
+                                            )
+                                        )
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = style.displayName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = style.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (selected) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "已选主题",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (pair.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
             }
         }
     }

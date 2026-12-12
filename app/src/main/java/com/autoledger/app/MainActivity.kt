@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.autoledger.app.capture.SampleNotifications
 import com.autoledger.app.di.AppContainer
+import com.autoledger.app.model.AppSettings
 import com.autoledger.app.model.CaptureSource
 import com.autoledger.app.model.Transaction
 import com.autoledger.app.quick.QuickActionIntents
@@ -103,7 +104,12 @@ class MainActivity : ComponentActivity() {
 
         val container: AppContainer = (application as AutoLedgerApp).container
         setContent {
-            AutoLedgerTheme {
+            val themeSettings by container.repository.observeSettings()
+                .collectAsStateWithLifecycle(initialValue = AppSettings())
+            AutoLedgerTheme(
+                themeStyle = themeSettings.themeStyle,
+                themeMode = themeSettings.themeMode
+            ) {
                 AutoLedgerRoot(
                     container = container,
                     incomingActionFlow = incomingAction,

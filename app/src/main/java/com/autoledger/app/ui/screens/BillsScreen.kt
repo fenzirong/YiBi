@@ -82,6 +82,7 @@ import com.autoledger.app.ui.components.formatDateHeader
 import com.autoledger.app.ui.components.formatTime
 import com.autoledger.app.ui.components.startOfDay
 import com.autoledger.app.ui.theme.IncomeGreen
+import com.autoledger.app.ui.theme.LocalYiBiPalette
 import com.autoledger.app.ui.theme.WarmAccent
 import com.autoledger.app.ui.theme.typeColor
 import java.time.LocalDate
@@ -583,7 +584,9 @@ private fun MonthStrip(state: MainUiState) {
             .padding(horizontal = 20.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(
-                Brush.linearGradient(listOf(Color(0xFF0D4F47), Color(0xFF147A6E)))
+                Brush.linearGradient(
+                    listOf(LocalYiBiPalette.current.heroStart, LocalYiBiPalette.current.heroEnd)
+                )
             )
             .padding(horizontal = 18.dp, vertical = 16.dp)
     ) {

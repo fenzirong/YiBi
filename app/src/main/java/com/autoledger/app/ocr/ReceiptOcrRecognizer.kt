@@ -19,30 +19,19 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * 零权限截图记账入口的第一步：本地中文 OCR。
+ * 零权限截图记账入口的第一步：本地中文 OCR + 空间坐标行重组。
  *
- * 为什么用 ML Kit 的「中文识别」而不是 General Text Recognition：
- *  - 支付截图里全是中文标签（`收款方`、`实付款`、`当前状态`），中文模型对竖排/等宽数字的
- *    切分更稳，直接决定 [ReceiptTextParser] 能不能拿到干净的「金额行 + 商户行」。
- *  - 模型随 App 打包，识别在设备本地完成，不上传图片，也不需要任何运行时权限。
- *
- * 长截图（微信/支付宝/银行的「账单列表」整屏截图，高几千像素）单独走分块路径：
- *  - 先只读图片头拿到宽高（`inJustDecodeBounds`），不解码像素，几十毫秒且几乎不吃内存；
- *  - 普通截图（高度不超过 [NORMAL_MAX_HEIGHT]）维持原来的一次性识别，路径最短；
- *  - 长截图用 [BitmapRegionDecoder] 按高度 [TILE_HEIGHT] 横向切块、相邻块重叠
- *    [TILE_OVERLAP] 像素，逐块识别后立刻回收，峰值内存只有一块位图，
- *    不会因为一张 1080x12000 的图被整张解码而 OOM；
- *  - 重叠区会让同一行文字被识别两次，合并时按「尾行 == 首行」的连续重叠去掉重复，
- *    保证 [ReceiptTextParser] 拿到的行序与真实版面一致。
- *
- * 线程模型：
- *  - 边界解码、切块解码都是同步磁盘/CPU 读取，ML Kit 的 `process()` 返回 `Task<Text>`，
- *    统一在 [Dispatchers.IO] 上跑，调用方可以从主线程安全地 await 而不卡 UI。
- *  - `Task` 用 [suspendCancellableCoroutine] 手写桥接，不引入
- *    `kotlinx-coroutines-play-services` 这个额外依赖（本工程未声明它）。
- *  - Task 本身不可取消，协程取消时只是丢弃回调结果，不会中断底层推理。
- *
- * 每个实例持有一个识别器；页面级复用，退出时调 [close] 释放 native 资源。
+ * v1.6.0 升级亮点：
+ *  1. **BoundingBox 空间坐标行重组（[OcrSpatialLayoutReconstructor]）**：
+ *     不再直接拿 ML Kit 按 TextBlock 拼接的 `visionText.text`（遇到左右分栏账单列表会把商户列
+ *     和金额列拆成两段导致错位），而是提取所有 `line.boundingBox` 按视觉 Y 轴聚类、X 轴排序，
+ *     精准还原每一行原始版面（如 `瑞幸咖啡  -19.90`、`付款方式  账户余额`）。
+ *  2. **低清小图智能放大**：
+ *     微信转发压缩后的模糊截图（宽 < 720px）按比例安全放大至 ~1080px 再送入识别，提升小数点
+ *     和 `¥` 符号识别率。
+ *  3. **超长截图安全分块 + 接缝去重**：
+ *     高度 > 2400px 时使用 [BitmapRegionDecoder] 分块重叠识别并立刻回收位图，峰值内存低、
+ *     不 OOM，且每块均经坐标行重组后再按最长公共接缝去重合并。
  */
 class ReceiptOcrRecognizer {
 
@@ -54,18 +43,19 @@ class ReceiptOcrRecognizer {
     /**
      * 识别 `content://` / `file://` 图片里的全部文字。
      *
-     * 普通截图一次性识别；长截图自动分块识别后按行合并。
+     * 普通截图一次性识别（低清小图自动适度放大）；长截图自动分块识别后按视觉行合并。
      *
-     * @return OCR 全文（已 trim）；纯空白图片返回空串，由上层判定为「没有识别到账单」
-     * @throws IOException 图片无法解码或读取失败时抛出，方便 UI 提示换一张图
+     * @return 按真实视觉行序重组后的 OCR 全文（已 trim）
+     * @throws IOException 图片无法解码或读取失败时抛出
      */
     suspend fun recognizeFromUri(context: Context, uri: Uri): String =
         withContext(Dispatchers.IO) {
             val bounds = readBounds(context, uri)
-            if (bounds == null || bounds.second <= NORMAL_MAX_HEIGHT) {
-                recognizeWholeImage(context, uri)
-            } else {
-                recognizeTiled(context, uri, bounds.first, bounds.second)
+            when {
+                bounds == null -> recognizeWholeImage(context, uri)
+                bounds.second > NORMAL_MAX_HEIGHT -> recognizeTiled(context, uri, bounds.first, bounds.second)
+                bounds.first in 1 until LOW_RES_WIDTH_THRESHOLD -> recognizeUpscaled(context, uri, bounds.first, bounds.second)
+                else -> recognizeWholeImage(context, uri)
             }
         }
 
@@ -78,23 +68,53 @@ class ReceiptOcrRecognizer {
 
     // ------------------------------------------------------------------ 单块路径
 
-    /** 普通截图：交给 ML Kit 直接读文件，路径最短、内存占用由框架自己控制。 */
+    /** 普通截图：交给 ML Kit 读文件（自动处理 EXIF 旋转），再按坐标重组视觉行。 */
     private suspend fun recognizeWholeImage(context: Context, uri: Uri): String {
         val image = try {
             InputImage.fromFilePath(context, uri)
         } catch (e: IOException) {
             throw IOException("无法读取图片：$uri", e)
         }
-        return recognizerHolder.value.process(image).awaitText().text.trim()
+        val visionText = recognizerHolder.value.process(image).awaitText()
+        return extractVisualLines(visionText).joinToString("\n").trim()
+    }
+
+    /** 低清小图放大路径：改善聊天转发压缩截图的小数点与货币符号识别。 */
+    private suspend fun recognizeUpscaled(
+        context: Context,
+        uri: Uri,
+        width: Int,
+        height: Int
+    ): String {
+        val original = try {
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        } catch (e: Exception) {
+            null
+        } ?: return recognizeWholeImage(context, uri)
+
+        val scale = (TARGET_UPSCALE_WIDTH.toFloat() / width.toFloat()).coerceIn(1f, MAX_UPSCALE_FACTOR)
+        val targetW = (width * scale).toInt().coerceAtLeast(width)
+        val targetH = (height * scale).toInt().coerceAtLeast(height)
+        val scaled = try {
+            Bitmap.createScaledBitmap(original, targetW, targetH, true)
+        } catch (e: OutOfMemoryError) {
+            original
+        }
+        if (scaled !== original) {
+            original.recycle()
+        }
+        return try {
+            val visionText = recognizerHolder.value
+                .process(InputImage.fromBitmap(scaled, 0))
+                .awaitText()
+            extractVisualLines(visionText).joinToString("\n").trim()
+        } finally {
+            scaled.recycle()
+        }
     }
 
     // ------------------------------------------------------------------ 长截图路径
 
-    /**
-     * 只读图片头拿宽高，不解码像素。
-     *
-     * @return 宽 to 高；图片头坏掉或流打不开时返回 `null`，调用方退回整图识别
-     */
     private fun readBounds(context: Context, uri: Uri): Pair<Int, Int>? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         try {
@@ -107,12 +127,6 @@ class ReceiptOcrRecognizer {
         return options.outWidth to options.outHeight
     }
 
-    /**
-     * 长截图分块识别。
-     *
-     * 逐块串行处理：ML Kit 的识别器本身不保证重入，串行也保证输出顺序与版面一致。
-     * 每块识别完立刻回收，避免整屏位图常驻。
-     */
     private suspend fun recognizeTiled(
         context: Context,
         uri: Uri,
@@ -137,16 +151,16 @@ class ReceiptOcrRecognizer {
                 }
                 val tile = decoded ?: break
 
-                val tileText = try {
-                    recognizerHolder.value
+                val tileLines = try {
+                    val visionText = recognizerHolder.value
                         .process(InputImage.fromBitmap(tile, 0))
                         .awaitText()
-                        .text
+                    extractVisualLines(visionText)
                 } finally {
                     tile.recycle()
                 }
 
-                mergeLines(mergedLines, splitLines(tileText))
+                mergeLines(mergedLines, tileLines)
                 if (top + tileHeight >= height) break
                 top += TILE_HEIGHT - TILE_OVERLAP
             }
@@ -156,7 +170,35 @@ class ReceiptOcrRecognizer {
         return mergedLines.joinToString("\n").trim()
     }
 
-    /** 打开 [BitmapRegionDecoder]；打不开（格式不支持、图超大）返回 `null`。 */
+    /**
+     * Extracts spatially reconstructed visual lines from ML Kit [Text].
+     * Falls back to raw `visionText.text` if bounding boxes are unavailable.
+     */
+    private fun extractVisualLines(visionText: Text): List<String> {
+        val boxes = mutableListOf<OcrLineBox>()
+        for (block in visionText.textBlocks) {
+            for (line in block.lines) {
+                val rect = line.boundingBox
+                val text = line.text.trim()
+                if (text.isNotEmpty() && rect != null) {
+                    boxes.add(
+                        OcrLineBox(
+                            text = text,
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom
+                        )
+                    )
+                }
+            }
+        }
+        if (boxes.isNotEmpty()) {
+            return OcrSpatialLayoutReconstructor.reconstructLines(boxes)
+        }
+        return splitLines(visionText.text).map { OcrSpatialLayoutReconstructor.normalizeOcrArtifacts(it) }
+    }
+
     private fun openRegionDecoder(context: Context, uri: Uri): BitmapRegionDecoder? = try {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
             BitmapRegionDecoder.newInstance(descriptor.fileDescriptor, false)
@@ -172,13 +214,6 @@ class ReceiptOcrRecognizer {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
-    /**
-     * 合并分块识别结果并去掉重叠区的重复行。
-     *
-     * 相邻块有 [TILE_OVERLAP] 像素重叠，重叠区里的文字会被识别两次，通常表现为
-     * 「上一块的尾部若干行 == 下一块的开头若干行」。因此先找最长公共接缝整体裁掉；
-     * 接缝对不齐时退回「末行 == 首行」的弱判据，至少不会把同一行记两遍。
-     */
     private fun mergeLines(target: MutableList<String>, incoming: List<String>) {
         if (incoming.isEmpty()) return
         if (target.isEmpty()) {
@@ -207,32 +242,20 @@ class ReceiptOcrRecognizer {
         for (index in overlap until incoming.size) target.add(incoming[index])
     }
 
-    /** 行比较前把空白归一：OCR 在两张切图上对同一行的空格数量经常不同。 */
     private fun sameLine(left: String, right: String): Boolean =
         left.filterNot { it.isWhitespace() } == right.filterNot { it.isWhitespace() }
 
     private companion object {
-
-        /** 超过这个高度就当长截图处理；普通手机截图一般 1600~2400。 */
         const val NORMAL_MAX_HEIGHT = 2400
-
-        /** 单块高度：1080 宽时约 8.6 MB 位图，是识别质量与内存的折中点。 */
+        const val LOW_RES_WIDTH_THRESHOLD = 720
+        const val TARGET_UPSCALE_WIDTH = 1080
+        const val MAX_UPSCALE_FACTOR = 2.0f
         const val TILE_HEIGHT = 2000
-
-        /** 相邻块重叠高度：覆盖一行文字的上下半边，避免行被切成两截。 */
         const val TILE_OVERLAP = 160
-
-        /** 接缝比对最多向后看 60 行。 */
         const val MAX_SEAM_LINES = 60
     }
 }
 
-/**
- * `Task<Text>` 转挂起函数。
- *
- * 三个回调都先判 `isActive`：ML Kit 在取消/超时场景下可能先后触发
- * success 与 failure，重复 resume 会抛 IllegalStateException。
- */
 private suspend fun Task<Text>.awaitText(): Text = suspendCancellableCoroutine { continuation ->
     addOnSuccessListener { result ->
         if (continuation.isActive) {

@@ -78,6 +78,7 @@ import com.autoledger.app.ui.components.formatCentsGrouped
 import com.autoledger.app.ui.components.formatCentsWithSymbol
 import com.autoledger.app.ui.components.formatEpochDayCompact
 import com.autoledger.app.ui.theme.IncomeGreen
+import com.autoledger.app.ui.theme.LocalYiBiPalette
 import com.autoledger.app.ui.theme.TransferSlate
 import com.autoledger.app.ui.theme.WarmAccent
 import java.time.LocalDate
@@ -560,9 +561,10 @@ private fun costHeadline(item: OwnedItem, metrics: ItemMetrics?): String {
 /** 归物本 hero：实物估值 + 全屋日均成本，一块深玉石上把「值多少」「每天花多少」一起说完。 */
 @Composable
 private fun BelongingsHero(summary: ItemPortfolioSummary) {
-    val gradient = Brush.linearGradient(listOf(Color(0xFF0E2E29), Color(0xFF17564C)))
+    val palette = LocalYiBiPalette.current
+    val gradient = Brush.linearGradient(listOf(palette.heroStart, palette.heroEnd))
     val onCard = Color.White
-    val gold = Color(0xFFF5C26B)
+    val gold = palette.accentGold
 
     Column(
         modifier = Modifier

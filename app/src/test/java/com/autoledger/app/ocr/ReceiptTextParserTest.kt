@@ -602,6 +602,43 @@ class ReceiptTextParserTest {
         assertEquals(PaymentChannel.ALIPAY, bill.channel)
     }
 
+    @Test
+    fun `ocr misread currency symbols and middle-dot decimals are normalized`() {
+        val ocr = """
+            微信支付
+            支付成功
+            Y 35.80
+            收款方 示例茶饮店
+            支付时间 2026-12-05 14:20:00
+        """.trimIndent()
+
+        val bill = parseReceipt(ocr, winterNow)
+
+        assertEquals(3580L, bill.amountCents)
+        assertEquals(TransactionType.EXPENSE, bill.type)
+        assertEquals(PaymentChannel.WECHAT, bill.channel)
+        assertEquals("示例茶饮店", bill.merchant)
+    }
+
+    @Test
+    fun `ocr middle-dot decimal and multi-column bill list parse cleanly`() {
+        val ocr = """
+            支付宝
+            账单明细
+            12月5日
+            示例便利店 -¥12·80
+            18:10
+            示例书屋 -羊45.00
+            19:30
+        """.trimIndent()
+
+        val bills = parser.parseAll(ocr, winterNow)
+
+        assertEquals(2, bills.size)
+        assertEquals(listOf(1280L, 4500L), bills.map { it.amountCents })
+        assertEquals(listOf("示例便利店", "示例书屋"), bills.map { it.merchant })
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun parseReceipt(ocr: String, nowMillis: Long = fixedNow): ParsedBill {

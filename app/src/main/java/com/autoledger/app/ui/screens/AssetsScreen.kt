@@ -69,6 +69,7 @@ import com.autoledger.app.ui.components.formatCents
 import com.autoledger.app.ui.components.formatCentsGrouped
 import com.autoledger.app.ui.components.formatShortDate
 import com.autoledger.app.ui.theme.IncomeGreen
+import com.autoledger.app.ui.theme.LocalYiBiPalette
 import com.autoledger.app.ui.theme.WarmAccent
 import kotlin.math.roundToLong
 
@@ -416,9 +417,10 @@ private fun NetWorthHero(
     onAddAccount: () -> Unit,
     onTransfer: () -> Unit
 ) {
-    val gradient = Brush.linearGradient(listOf(Color(0xFF132624), Color(0xFF1D423E)))
+    val palette = LocalYiBiPalette.current
+    val gradient = Brush.linearGradient(listOf(palette.wealthStart, palette.wealthEnd))
     val onCard = Color.White
-    val gold = Color(0xFFF5C26B)
+    val gold = palette.accentGold
     val net = state.netWorthCents
 
     Column(

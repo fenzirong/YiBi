@@ -9,8 +9,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.autoledger.app.model.AppSettings
+import com.autoledger.app.model.AppThemeStyle
+import com.autoledger.app.model.ThemeMode
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -90,7 +93,13 @@ class SettingsStore(context: Context) {
         // Off by default: the keep-alive foreground service only runs after the user opts in on a
         // ROM that actually kills the listener, so a fresh install never shows a permanent icon.
         keepAliveForegroundEnabled = this[SettingsKeys.KEEP_ALIVE_FOREGROUND_ENABLED]
-            ?: DEFAULTS.keepAliveForegroundEnabled
+            ?: DEFAULTS.keepAliveForegroundEnabled,
+        themeStyle = this[SettingsKeys.THEME_STYLE]
+            ?.let { raw -> runCatching { AppThemeStyle.valueOf(raw) }.getOrNull() }
+            ?: DEFAULTS.themeStyle,
+        themeMode = this[SettingsKeys.THEME_MODE]
+            ?.let { raw -> runCatching { ThemeMode.valueOf(raw) }.getOrNull() }
+            ?: DEFAULTS.themeMode
     )
 
     /** Writes every field, so the persisted snapshot is always complete. */
@@ -108,6 +117,8 @@ class SettingsStore(context: Context) {
         this[SettingsKeys.ACTIVE_LEDGER_ID] = settings.activeLedgerId
         this[SettingsKeys.FLOATING_CONFIRM_ENABLED] = settings.floatingConfirmEnabled
         this[SettingsKeys.KEEP_ALIVE_FOREGROUND_ENABLED] = settings.keepAliveForegroundEnabled
+        this[SettingsKeys.THEME_STYLE] = settings.themeStyle.name
+        this[SettingsKeys.THEME_MODE] = settings.themeMode.name
     }
 
     /** Preference keys. Renaming one silently resets that field, so treat these as persisted API. */
@@ -141,6 +152,8 @@ class SettingsStore(context: Context) {
          * vivo / Honor) reclaim an idle listener even while it still shows up as granted.
          */
         val KEEP_ALIVE_FOREGROUND_ENABLED = booleanPreferencesKey("keep_alive_foreground_enabled")
+        val THEME_STYLE = stringPreferencesKey("theme_style")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     private companion object {

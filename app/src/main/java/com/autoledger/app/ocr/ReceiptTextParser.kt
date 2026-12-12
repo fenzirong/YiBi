@@ -525,7 +525,7 @@ class ReceiptTextParser {
         text.replace("\r\n", "\n")
             .replace('\r', '\n')
             .split('\n')
-            .map { it.trim() }
+            .map { OcrSpatialLayoutReconstructor.normalizeOcrArtifacts(it) }
             .filter { it.isNotEmpty() }
 
     /** OCR 噪声（半张截图、纯图标页）没有这些词，直接判为「不是账单」。 */
